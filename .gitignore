@@ -25,3 +25,6 @@ __pycache__/
 # 編輯器
 .vscode/
 .idea/
+
+# AI-Flow local state
+.cache/

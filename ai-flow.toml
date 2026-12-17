@@ -1,0 +1,84 @@
+# AI 開發流程設定。切換 agent 只要改 [roles]。
+
+[roles]
+implementer = "claude"   # claude | codex | copilot（Copilot 僅限完整流程）
+verifier    = "gemini"   # 必須跟 implementer 不同 family，run_agent.py 會檢查
+checker     = "gemini"    # lite.py 動工前的規格檢查；同樣必須跟 implementer 不同 family
+
+[verify]
+jobs = 4                       # 僅平行跑鎖定回歸。AI_FLOW_JOBS 可設 1～4，外部隱藏測試固定單路
+locked_paths     = ["acceptance"]              # 鎖定後被動到就判定不通過；第一個同時是 --confcutdir
+watch_paths      = ["scripts", "ai-flow.toml"] # 鎖定後有變動只提醒，由人確認
+pytest_config    = "acceptance/pytest.ini"     # 必須放在鎖定路徑內
+pythonpath       = [".", "src"]                # 測試 import 專案程式碼用
+timeout_seconds  = 600
+hidden_tests_dir = ""                          # 選用：專案外的隱藏測試資料夾（絕對路徑）
+
+[spec]
+ticket_path      = "tickets/{ticket}.md"
+criteria_heading = "## 驗收標準"                # 這個標題之前的內容視為「背景與目標」
+reference_docs   = ["DEV_SPEC.md", "CLAUDE.md", "tickets"]  # 規格檢查時拿來比對的既有文件，不存在就略過
+
+# 各家的指令。"{prompt}" 會被換成 prompt 內容；prompt_via = "stdin" 則改由 stdin 傳入。
+# "{schema}" 會被換成輸出格式的 JSON Schema 檔路徑；不支援這類參數的 CLI 不用寫，格式會附在 prompt 裡。
+# family 用來判斷「是不是同一家模型」。
+# implement_args：run_ticket.py 用這家當 implementer 時附加的參數（例如允許寫檔）；沒寫就不附加。
+
+[agents.claude]
+family     = "anthropic"
+cmd        = ["claude", "-p"]
+prompt_via = "stdin"
+implement_args = ["--permission-mode", "acceptEdits"]  # run_ticket.py 當 implementer 時附加：允許改檔
+
+[agents.codex]
+family     = "openai"
+cmd        = ["codex", "exec", "-"]
+implement_args = ["--sandbox", "workspace-write"]
+prompt_via = "stdin"
+
+[agents.gemini]
+family     = "google"
+cmd        = ["agy", "-p", "{prompt}", "--model", "gemini-4-neon-medium", "--output-format", "json",
+              "--json-schema", "{schema}"]
+prompt_via = "arg"
+
+# 未驗證：寫範本的機器沒有安裝 Copilot CLI，參數請在公司用 copilot --help 確認。
+# family 請填 Copilot 實際設定使用的模型廠商；如果它底層跑的是 Claude，就填 "anthropic"。
+[agents.copilot]
+family     = "github"
+cmd        = ["copilot", "-p", "{prompt}"]
+prompt_via = "arg"
+
+[runtime]
+timeout_seconds = 900    # 單次模型 CLI 呼叫上限，與 pytest 的 timeout 分開
+heartbeat_seconds = 15   # 等待子腳本輸出時的心跳
+show_quota = true        # 開跑前只查本批設定的角色。只提示，不切換帳號或模型
+
+[handoff]
+revision = "8bcf6a9cb0ac708fea0709d6b892d6f93c673c1d"
+evidence = ["reports/M1_summary.md", "data/splits/split_v1.csv", "data/splits/split_v1.sha256"]
+protected = ["DEV_SPEC.md", "pyproject.toml", "uv.lock"]
+
+[learning.train_step]
+file = "src/chestxraylab/train_step.py"
+test = "tests/test_train_step.py"
+
+[learning.loss]
+file = "src/chestxraylab/losses.py"
+test = "tests/test_losses.py"
+
+[learning.lora]
+file = "src/chestxraylab/lora.py"
+test = "tests/test_lora.py"
+
+[jobs.linear_probe]
+script = "scripts/06_train_linear_probe.py"
+requires = ["train_step"]
+home_only = true
+inputs = ["src/chestxraylab/train.py", "src/chestxraylab/train_step.py", "src/chestxraylab/dataset.py",
+          "src/chestxraylab/transforms.py", "src/chestxraylab/models.py", "src/chestxraylab/metrics.py",
+          "src/chestxraylab/data.py", "src/chestxraylab/split.py", "data/splits/split_v1.csv", "uv.lock"]
+outputs = ["reports/runs/linear_probe/history.json", "reports/runs/linear_probe/curves.png",
+           "checkpoints/linear_probe/best.pt", "checkpoints/linear_probe/val_probs.npy"]
+heartbeat_seconds = 15
+timeout_seconds = 86400
