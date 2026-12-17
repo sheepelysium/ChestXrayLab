@@ -1,0 +1,275 @@
+"""訓練迴圈：混合精度、每個 epoch 在 val 上評估、早停、存最佳權重、畫曲線。
+
+只讀 train 與 val；test 在 M6 之前不會被載入（規格第 8 節第 2 條）。
+每一步的參數更新交給 ``chestxraylab.train_step.train_step``。
+"""
+
+from __future__ import annotations
+
+import json
+import random
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import matplotlib
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import DataLoader
+
+from chestxraylab.data import CLASSES, PROJECT_ROOT, REPORTS_DIR, SEED
+from chestxraylab.dataset import ChestXrayDataset, load_split_frame
+from chestxraylab.metrics import macro_auroc, per_class_auroc
+from chestxraylab.models import DINOV2, build_linear_probe, load_normalization
+from chestxraylab.train_step import train_step
+from chestxraylab.transforms import INPUT_SIZE, build_transform
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints"
+RUNS_DIR = REPORTS_DIR / "runs"
+
+
+@dataclass(frozen=True)
+class TrainConfig:
+    """一次訓練的全部設定；會原樣寫進紀錄檔。
+
+    Attributes:
+        name: 這次訓練的名稱，決定輸出目錄。
+        backbone: 預訓練權重的名稱。
+        input_size: 輸入邊長。
+        batch_size: 每個 batch 的影像數。
+        lr: 學習率的最大值（之後以 cosine 降到 0）。
+        weight_decay: AdamW 的權重衰減。
+        max_epochs: 最多訓練幾個 epoch。
+        patience: val macro AUROC 連續幾個 epoch 沒有進步就停止。
+        workers: 讀資料的子行程數。
+        use_amp: 是否使用混合精度（只在 GPU 上有效）。
+        seed: 隨機種子。
+        limit: 只取每組的前幾張影像（測試流程用）；``None`` 表示用全部。
+    """
+
+    name: str
+    backbone: str = DINOV2
+    input_size: int = INPUT_SIZE
+    batch_size: int = 256
+    lr: float = 1e-3
+    weight_decay: float = 0.0
+    max_epochs: int = 15
+    patience: int = 3
+    workers: int = 8
+    use_amp: bool = True
+    seed: int = SEED
+    limit: int | None = None
+
+
+class EarlyStopping:
+    """追蹤目前最好的分數，連續 ``patience`` 次沒有進步就該停。
+
+    Args:
+        patience: 容許連續幾次沒有進步。
+    """
+
+    def __init__(self, patience: int) -> None:
+        self.patience = patience
+        self.best = float("-inf")
+        self.best_epoch = 0
+        self._bad_epochs = 0
+
+    def update(self, score: float, epoch: int) -> bool:
+        """登記一個 epoch 的分數；回傳這次是否刷新了最佳分數。"""
+        if score > self.best:
+            self.best, self.best_epoch, self._bad_epochs = score, epoch, 0
+            return True
+        self._bad_epochs += 1
+        return False
+
+    @property
+    def should_stop(self) -> bool:
+        """是否已經連續 ``patience`` 次沒有進步。"""
+        return self._bad_epochs >= self.patience
+
+
+def seed_everything(seed: int) -> None:
+    """固定 Python、NumPy 與 PyTorch 的隨機種子。"""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def make_loader(split: str, config: TrainConfig, mean, std) -> DataLoader:
+    """建立某一組的 DataLoader；train 會洗牌並套用增強，其餘維持固定順序。"""
+    frame = load_split_frame(split)
+    if config.limit is not None:
+        frame = frame.head(config.limit)
+    train = split == "train"
+    dataset = ChestXrayDataset(
+        frame, build_transform(train=train, mean=mean, std=std, size=config.input_size)
+    )
+    return DataLoader(
+        dataset,
+        batch_size=config.batch_size,
+        shuffle=train,
+        drop_last=train,
+        num_workers=config.workers,
+        pin_memory=True,
+        persistent_workers=config.workers > 0,
+        generator=torch.Generator().manual_seed(config.seed),
+    )
+
+
+@torch.no_grad()
+def evaluate(
+    model: nn.Module,
+    loader: DataLoader,
+    criterion: nn.Module,
+    device: torch.device,
+    *,
+    use_amp: bool,
+) -> tuple[float, np.ndarray, np.ndarray]:
+    """在一組資料上跑過一遍，不更新參數。
+
+    Returns:
+        ``(平均 loss, 機率, 標籤)``；機率與標籤的形狀為 ``(N, 類別數)``，順序與資料集相同。
+    """
+    model.eval()
+    total_loss, count = 0.0, 0
+    probs, labels = [], []
+    for images, targets in loader:
+        images = images.to(device, non_blocking=True)
+        targets = targets.to(device, non_blocking=True)
+        with torch.autocast(device.type, enabled=use_amp):
+            logits = model(images)
+            loss = criterion(logits, targets)
+        total_loss += loss.item() * len(images)
+        count += len(images)
+        probs.append(torch.sigmoid(logits.float()).cpu().numpy())
+        labels.append(targets.cpu().numpy())
+    return total_loss / count, np.concatenate(probs), np.concatenate(labels)
+
+
+def plot_curves(history: list[dict], out: Path) -> None:
+    """把每個 epoch 的 loss 與 val macro AUROC 畫成一張圖。"""
+    epochs = [h["epoch"] for h in history]
+    fig, (left, right) = plt.subplots(1, 2, figsize=(10, 4))
+    left.plot(epochs, [h["train_loss"] for h in history], marker="o", label="train")
+    left.plot(epochs, [h["val_loss"] for h in history], marker="o", label="val")
+    left.set_xlabel("epoch")
+    left.set_ylabel("BCE loss")
+    left.legend()
+    right.plot(epochs, [h["val_macro_auroc"] for h in history], marker="o", color="tab:green")
+    right.set_xlabel("epoch")
+    right.set_ylabel("val macro AUROC")
+    fig.tight_layout()
+    fig.savefig(out, dpi=120)
+    plt.close(fig)
+
+
+def fit(config: TrainConfig) -> dict:
+    """訓練一個 linear probe，回傳整次訓練的紀錄。
+
+    輸出：
+
+    * ``checkpoints/<name>/best.pt``：val macro AUROC 最高那個 epoch 的可訓練參數
+    * ``checkpoints/<name>/val_probs.npy``：同一個 epoch 在 val 上的預測機率
+    * ``reports/runs/<name>/history.json``、``curves.png``：設定、每個 epoch 的紀錄與曲線
+
+    Args:
+        config: 訓練設定。
+
+    Returns:
+        寫進 ``history.json`` 的內容。
+    """
+    seed_everything(config.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    use_amp = config.use_amp and device.type == "cuda"
+    checkpoint_dir, run_dir = CHECKPOINT_DIR / config.name, RUNS_DIR / config.name
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=True)
+
+    mean, std = load_normalization(config.backbone)
+    train_loader = make_loader("train", config, mean, std)
+    val_loader = make_loader("val", config, mean, std)
+
+    model = build_linear_probe(config.backbone).to(device)
+    params = model.trainable_parameters()
+    criterion = nn.BCEWithLogitsLoss()
+    optimizer = torch.optim.AdamW(params, lr=config.lr, weight_decay=config.weight_decay)
+    total_steps = config.max_epochs * len(train_loader)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps)
+    scaler = torch.amp.GradScaler(device.type, enabled=use_amp)
+    stopper = EarlyStopping(config.patience)
+
+    history: list[dict] = []
+    for epoch in range(1, config.max_epochs + 1):
+        if device.type == "cuda":
+            torch.cuda.reset_peak_memory_stats()
+        started = time.perf_counter()
+        model.train()
+        running, seen = 0.0, 0
+        for images, targets in train_loader:
+            images = images.to(device, non_blocking=True)
+            targets = targets.to(device, non_blocking=True)
+            loss = train_step(model, images, targets, criterion, optimizer, scaler, use_amp=use_amp)
+            scheduler.step()
+            running += loss * len(images)
+            seen += len(images)
+        train_seconds = time.perf_counter() - started
+
+        val_loss, val_probs, val_labels = evaluate(
+            model, val_loader, criterion, device, use_amp=use_amp
+        )
+        aurocs = per_class_auroc(val_labels, val_probs)
+        score = macro_auroc(val_labels, val_probs)
+        peak = torch.cuda.max_memory_allocated() / 2**30 if device.type == "cuda" else 0.0
+        history.append(
+            {
+                "epoch": epoch,
+                "train_loss": running / seen,
+                "val_loss": val_loss,
+                "val_macro_auroc": score,
+                "val_auroc": aurocs,
+                "lr": scheduler.get_last_lr()[0],
+                "train_seconds": train_seconds,
+                "epoch_seconds": time.perf_counter() - started,
+                "gpu_peak_gb": peak,
+            }
+        )
+        improved = stopper.update(score, epoch)
+        if improved:
+            trainable = {k for k, p in model.named_parameters() if p.requires_grad}
+            state = {k: v.cpu() for k, v in model.state_dict().items() if k in trainable}
+            torch.save(
+                {"config": asdict(config), "epoch": epoch, "state": state, "classes": CLASSES},
+                checkpoint_dir / "best.pt",
+            )
+            np.save(checkpoint_dir / "val_probs.npy", val_probs)
+        print(
+            f"epoch {epoch:2d}  train_loss {running / seen:.4f}  val_loss {val_loss:.4f}  "
+            f"val_macro_auroc {score:.4f}{'  *' if improved else ''}  "
+            f"{train_seconds:.0f}s  {peak:.1f} GB",
+            flush=True,
+        )
+        if stopper.should_stop:
+            break
+
+    result = {
+        "config": asdict(config),
+        "device": torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu",
+        "trainable_parameters": sum(p.numel() for p in params),
+        "total_parameters": sum(p.numel() for p in model.parameters()),
+        "train_images": len(train_loader.dataset),
+        "val_images": len(val_loader.dataset),
+        "best_epoch": stopper.best_epoch,
+        "best_val_macro_auroc": stopper.best,
+        "stopped_early": stopper.should_stop,
+        "history": history,
+    }
+    (run_dir / "history.json").write_text(
+        json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n"
+    )
+    plot_curves(history, run_dir / "curves.png")
+    return result

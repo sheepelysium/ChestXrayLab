@@ -27,6 +27,7 @@ uv run python scripts/02_verify_images.py scan # 逐張開啟並找重複影像
 uv run python scripts/03_split.py              # 切分預覽
 uv run python scripts/04_build_cache.py        # 建立 512 px 快取
 uv run python scripts/05_m1_summary.py         # M1 總結報告
+uv run python scripts/06_train_linear_probe.py # M2：訓練 linear probe（只用 train／val）
 uv run pytest
 ```
 
