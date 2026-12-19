@@ -2,7 +2,7 @@
 
 在 NIH ChestX-ray14 上比較 14 類多標籤影像分類的微調策略與預訓練來源，並驗證 AI-Flow 工程流程。**非醫療用途**，不可用於診斷或臨床決策。
 
-[M1 已交付](reports/M1_summary.md)。M2 已具備 Linear Probe 訓練流程，尚待正式機實驗。其他進度以 [AI-Flow 盤點](reports/AI-Flow.md)、[規格審查](reports/spec_review.md) 與 [DEV_SPEC](DEV_SPEC.md) 為準。
+[M1 已交付](reports/M1_summary.md)。[M2 正式實驗](reports/M2_summary.md) 凍結 DINOv2 骨幹，只訓練線性分類頭。第 14 輪在 8,783 張驗證影像上取得最佳 macro AUROC **0.759394**。尚未評估官方 test。
 
 ## 架構
 
@@ -17,7 +17,7 @@
 
 ## 工程進度
 
-[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 報告等候正式機成果。加權 BCE、三種微調策略、胸管統計與獨立拍攝方式基線已通過鎖定前規格審查，尚未鎖定或實作。共用訓練流程依賴前兩項。正式實驗、模型比較及最終 test 皆未執行。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
+[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 正式任務已通過，報告產生程式尚待 [T01](tickets/T01.md) 驗收。加權 BCE、三種微調策略、胸管統計與獨立拍攝方式基線已通過鎖定前規格審查，尚未鎖定或實作。共用訓練流程依賴前兩項。模型比較及最終 test 皆未執行。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
 
 ## 資料
 
@@ -37,10 +37,9 @@ $env:PYTHONIOENCODING = "utf-8"
 uv sync --locked
 uv run --locked python scripts/handoff.py --check
 uv run --locked python scripts/jobs.py status linear_probe
-uv run --locked python scripts/jobs.py check linear_probe
 ```
 
-正式訓練前須通過主機與 CUDA 測試。授權、長任務及失敗處理見 [AI-Flow 操作](docs/AI-Flow.md)。確認每個版本的 test 資格後，僅在 M6 評估一次。
+只有準備首次訓練且沒有既有成果時才執行 `uv run --locked python scripts/jobs.py check linear_probe`，須通過主機與 CUDA 測試。授權、長任務及失敗處理見 [AI-Flow 操作](docs/AI-Flow.md)。確認每個版本的 test 資格後，僅在 M6 評估一次。
 
 ## 在另一台機器重建資料
 
