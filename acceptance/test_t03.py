@@ -1,3 +1,5 @@
+from copy import deepcopy
+
 import pytest
 import torch
 from peft.tuners.lora import LoraLayer
@@ -59,6 +61,12 @@ def _snapshot(model):
         'parameters': tuple(
             (name, id(p), p.requires_grad) for name, p in model.named_parameters()
         ),
+        'parameter_versions': tuple(
+            (name, id(p), p._version) for name, p in model.named_parameters()
+        ),
+        'buffer_versions': tuple(
+            (name, id(buffer), buffer._version) for name, buffer in model.named_buffers()
+        ),
         'backbone_frozen': model.backbone_frozen,
         'state': {name: value.detach().clone() for name, value in model.state_dict().items()},
     }
@@ -119,6 +127,13 @@ def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     model, head_lr, backbone_lr
 ):
     """驗收標準 2：full 全參數可訓練，AdamW 依頭與骨幹設定學習率且無重複。"""
+    reference = deepcopy(model)
+    reference.train()
+    _backward(reference)
+    used_names = {
+        name for name, p in reference.named_parameters() if p.grad is not None
+    }
+    original_parameters = dict(model.named_parameters())
     head = tuple(model.head.parameters())
     projections = {
         name.rsplit('.', 1)[-1]: module.weight
@@ -140,6 +155,12 @@ def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     _backward(model)
     assert set(projections) == {'q_proj', 'v_proj'}
     _assert_gradients((*head, *projections.values()))
+    assert used_names
+    for name in sorted(used_names):
+        parameter = original_parameters[name]
+        assert parameter.grad is not None, name
+        assert isinstance(parameter.grad, torch.Tensor), name
+        assert parameter.grad.shape == parameter.shape, name
 
 
 @pytest.mark.parametrize(('head_lr', 'backbone_lr'), LEARNING_RATES)
@@ -148,6 +169,8 @@ def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     [
         pytest.param({'rank': 2, 'alpha': 4}, 2, 4, id='rank-2-alpha-4'),
         pytest.param({}, 8, 16, id='defaults'),
+        pytest.param({'rank': 1}, 1, 16, id='rank-1-default-alpha'),
+        pytest.param({'alpha': 1}, 8, 1, id='default-rank-alpha-1'),
         pytest.param({'rank': 4, 'alpha': 12}, 4, 12, id='rank-4-alpha-12'),
         pytest.param({'rank': 1, 'alpha': 1}, 1, 1, id='rank-1-alpha-1'),
     ],
@@ -325,12 +348,21 @@ def _monitor_changes(model, monkeypatch):
                 ('equal-alternate-rates', 0.002, 0.002),
             ]
         ],
-        pytest.param('lora', HEAD_LR, BACKBONE_LR, 0, 4, id='zero-rank'),
-        pytest.param('lora', HEAD_LR, BACKBONE_LR, 2, 0, id='zero-alpha'),
-        pytest.param('lora', HEAD_LR, BACKBONE_LR, -1, 4, id='negative-rank'),
-        pytest.param('lora', HEAD_LR, BACKBONE_LR, 1.5, 4, id='fractional-rank'),
-        pytest.param('lora', HEAD_LR, BACKBONE_LR, 2, -1, id='negative-alpha'),
-        pytest.param('lora', HEAD_LR, BACKBONE_LR, 2, 1.5, id='fractional-alpha'),
+        *[
+            pytest.param(
+                strategy, HEAD_LR, BACKBONE_LR, rank, alpha,
+                id=case if strategy == 'lora' else f'{strategy}-{case}',
+            )
+            for strategy in ('linear_probe', 'full', 'lora')
+            for case, rank, alpha in [
+                ('zero-rank', 0, 4),
+                ('zero-alpha', 2, 0),
+                ('negative-rank', -1, 4),
+                ('fractional-rank', 1.5, 4),
+                ('negative-alpha', 2, -1),
+                ('fractional-alpha', 2, 1.5),
+            ]
+        ],
     ],
 )
 def test_c4_invalid_arguments_leave_model_unchanged(
@@ -354,6 +386,8 @@ def test_c4_invalid_arguments_leave_model_unchanged(
     after = _snapshot(model)
     assert after['modules'] == before['modules']
     assert after['parameters'] == before['parameters']
+    assert after['parameter_versions'] == before['parameter_versions']
+    assert after['buffer_versions'] == before['buffer_versions']
     assert after['backbone_frozen'] == before['backbone_frozen']
     assert after['state'].keys() == before['state'].keys()
     for name, value in before['state'].items():
