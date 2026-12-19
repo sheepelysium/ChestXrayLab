@@ -691,3 +691,77 @@ def test_c3_invalid_box_positions_across_keys(key_position, length, coordinate, 
             boxes[target] = candidates
             with pytest.raises(ValueError):
                 pointing_game(heatmaps, boxes)
+
+
+@pytest.mark.parametrize('reverse', [False, True], ids=['original', 'reversed'])
+def test_c2_mixed_grid_sizes_same_label(reverse):
+    """驗收標準 2：同類兩張圖各自按單格與矩形網格中心投影，反轉順序仍全部命中。"""
+    first = ('image_a', 'Mass')
+    second = ('image_b', 'Mass')
+    heatmaps = {
+        first: np.array([[1]]),
+        second: np.array([[0, 0, 0, 0], [0, 0, 9, 0]]),
+    }
+    boxes = {
+        first: [(512, 512, 1, 1)],
+        second: [(640, 768, 1, 1)],
+    }
+    if reverse:
+        heatmaps = dict(reversed(list(heatmaps.items())))
+        boxes = dict(reversed(list(boxes.items())))
+
+    _assert_scores(
+        pointing_game(heatmaps, boxes),
+        {'Mass': {'hits': 2, 'count': 2, 'rate': 1.0}},
+    )
+
+
+@pytest.mark.parametrize('reverse_heatmaps', [False, True])
+@pytest.mark.parametrize('reverse_boxes', [False, True])
+@pytest.mark.parametrize('include_extra', [False, True])
+def test_c2_mixed_rectangular_grids_independent_key_lookup(
+    reverse_heatmaps, reverse_boxes, include_extra
+):
+    """驗收標準 2：混合尺寸逐鍵投影並獨立計分，字典順序與未標註鍵不影響逐類命中率。"""
+    mass_a = ('image_a', 'Mass')
+    mass_b = ('image_b', 'Mass')
+    mass_c = ('image_c', 'Mass')
+    nodule_a = ('image_a', 'Nodule')
+    nodule_b = ('image_b', 'Nodule')
+    nodule_c = ('image_c', 'Nodule')
+
+    heatmaps = {
+        mass_a: np.array([[0, 0, 0, 8], [0, 0, 0, 0]]),
+        nodule_b: np.array([[0, 0], [0, 7], [0, 0], [0, 0]]),
+        mass_c: np.array([[0, 0, 6, 0]]),
+        nodule_a: np.array([[0], [0], [9], [0]]),
+        mass_b: np.array([[0], [5]]),
+        nodule_c: np.array([[4, 0]]),
+    }
+    boxes = {
+        nodule_a: [(512, 640, 1, 1)],
+        mass_c: [(896, 256, 1, 1)],
+        mass_b: [(512, 768, 1, 1)],
+        nodule_c: [(640, 512, 1, 1)],
+        mass_a: [(896, 256, 1, 1)],
+        nodule_b: [(512, 768, 1, 1)],
+    }
+    if include_extra:
+        heatmaps = {
+            ('image_extra', 'Mass'): np.array([[1]]),
+            **heatmaps,
+            ('image_a', 'Effusion'): np.array([[0, 3, 0], [0, 0, 0]]),
+            ('image_extra', 'Nodule'): np.array([[0], [2], [0]]),
+        }
+    if reverse_heatmaps:
+        heatmaps = dict(reversed(list(heatmaps.items())))
+    if reverse_boxes:
+        boxes = dict(reversed(list(boxes.items())))
+
+    _assert_scores(
+        pointing_game(heatmaps, boxes),
+        {
+            'Mass': {'hits': 2, 'count': 3, 'rate': 2 / 3},
+            'Nodule': {'hits': 1, 'count': 3, 'rate': 1 / 3},
+        },
+    )
