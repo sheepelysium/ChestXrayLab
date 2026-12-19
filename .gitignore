@@ -3,6 +3,7 @@ data/raw/
 data/cache/
 data/external/
 checkpoints/
+reports/runs/
 *.tar.gz
 *.zip
 *.pt

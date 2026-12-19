@@ -9,7 +9,7 @@ Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python
 1. `uv run --locked python scripts/handoff.py --check` 核對 Git、M1 證據、票券依賴、任務、tests/ 與完成票的鎖定回歸。pytest 失敗會回傳非零。changes 非空先檢視，不開批。independent 只表示沒有等待中的正式任務。選票時另查上游票的 feat 提交與鎖定前審查結果，遵守當次重試上限。
 2. `uv run --locked python scripts/jobs.py status linear_probe` 查狀態。成功狀態必須與程式、輸入簽章及四份成果一致才能放行 T01。舊成果失配先核對，不刪檔重跑。
 3. 只有使用者在家中正式機設定 `git config --local aiFlow.trainingHost ([System.Net.Dns]::GetHostName())`。兩機都有同型 GPU，不自動登記。確認 train／val 快取與環境後用 `uv run --locked python scripts/jobs.py check linear_probe`，不下載模型。未登記、技術測試失敗或略過、已有產物都禁止開始。
-4. 只有當次明確授權後由使用者手動將 check 換成 start。不要直接執行 06 腳本。status 查詢、stop 要求結束，心跳 15 秒，逾時 24 小時。日誌在 `.cache/jobs/linear_probe/`。best.pt 只供重建最佳模型，不支援中斷續訓。
+4. 家中正式機預檢通過後，由使用者或取得使用者當次明確授權的主對話助理將 check 換成 start，啟動並監控指定訓練。每次授權只涵蓋指定的單次訓練，不含自動重啟、其他實驗、權重下載或官方 test。票券自動實作者仍禁止啟動訓練。不要直接執行 06 腳本。status 查詢、stop 要求結束，心跳 15 秒，逾時 24 小時。日誌在 `.cache/jobs/linear_probe/`。best.pt 只供重建最佳模型，不支援中斷續訓。
 5. 訓練成功後先檢查 history.json、curves.png、best.pt、val_probs.npy。只在獲准後提交可分享的結果摘要與曲線，禁止提交原始資料、逐張預測、權重、快取或本機日誌。T01 維持原本的正式成果門檻。
 
 ## 工程批次
