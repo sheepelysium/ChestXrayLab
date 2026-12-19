@@ -77,6 +77,14 @@ def _backward(model):
     model.zero_grad(set_to_none=True)
     logits = model(pixels)
     logits.sum().backward()
+    _assert_effective_head(model)
+
+
+def _assert_effective_head(model):
+    for p in model.head.parameters():
+        assert p.grad is not None
+        assert torch.isfinite(p.grad).all()
+        assert torch.count_nonzero(p.grad).item() > 0
 
 
 def _assert_gradients(parameters):
@@ -130,6 +138,14 @@ def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     reference = deepcopy(model)
     reference.train()
     _backward(reference)
+    gradient_reference = {
+        name: p.grad.detach().clone()
+        for name, p in reference.named_parameters() if p.grad is not None
+    }
+    assert any(
+        name.startswith('backbone.') and torch.count_nonzero(grad).item() > 0
+        for name, grad in gradient_reference.items()
+    )
     used_names = {
         name for name, p in reference.named_parameters() if p.grad is not None
     }
@@ -160,6 +176,7 @@ def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     assert used_names
     for name in sorted(used_names):
         parameter = original_parameters[name]
+        torch.testing.assert_close(parameter.grad, gradient_reference[name], rtol=1e-5, atol=1e-8)
         assert parameter.grad is not None, name
         assert isinstance(parameter.grad, torch.Tensor), name
         assert parameter.grad.shape == parameter.shape, name
@@ -1879,8 +1896,8 @@ def _t03_asymmetric_tensor(reference, offset, amplitude):
     return values * amplitude
 
 
-def _t03_check_isolated_lora_paths(model, options):
-    model.eval()
+def _t03_check_isolated_lora_paths(model, options, training=False):
+    model.train(training)
     backbone = model.backbone
     sites = _t03_projection_sites(model)
     original = tuple(backbone.parameters())
@@ -1890,7 +1907,9 @@ def _t03_check_isolated_lora_paths(model, options):
     optimizer = configure_strategy(
         model, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
-    assert all(not module.training for module in model.modules())
+    if not training:
+        assert all(not module.training for module in model.modules())
+    assert all(module.training is training for module in model.modules())
     layers, adapters = _t03_verify_projection_sites(model, backbone, sites, rank, alpha)
     expected = {id(p): HEAD_LR for p in (*head, *adapters)}
     _assert_trainable(model, expected)
@@ -1921,6 +1940,7 @@ def _t03_check_isolated_lora_paths(model, options):
         assert torch.any(logits.detach() != baseline), (path, name)
         coefficients = _t03_asymmetric_tensor(logits, 73 + index, 1.0)
         (logits * coefficients).sum().backward()
+        _assert_effective_head(model)
         _assert_gradients(head)
         _assert_gradients((a, b))
         for label, parameter in (('A', a), ('B', b)):
@@ -1939,3 +1959,84 @@ def _t03_check_isolated_lora_paths(model, options):
 def test_c3_lora_each_projection_changes_logits_and_has_effective_gradients(model, options):
     """驗收標準 3：逐一啟用各層 q/v 低秩分支，確認分類輸出改變且 A/B 均收到非零梯度。"""
     _t03_check_isolated_lora_paths(model, options)
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize(
+    'options',
+    [{}, {'rank': 2, 'alpha': 4}, {'rank': 4, 'alpha': 12}],
+    ids=['defaults', 'rank-2-alpha-4', 'rank-4-alpha-12'],
+)
+def test_c3_lora_isolated_effective_gradients_in_train_mode(model, options):
+    """驗收標準 3：train 模式逐分支確認投影影響 logits 且 A/B 梯度有效。"""
+    _t03_check_isolated_lora_paths(model, options, training=True)
+
+
+def _t03_check_head_after_eval_to_train(model, strategy, options):
+    model.eval()
+    head = tuple(model.head.named_parameters())
+    backbone = model.backbone
+    sites = _t03_projection_sites(model) if strategy == 'lora' else ()
+    configure_strategy(
+        model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
+    )
+    model.eval()
+    model.train()
+    assert model.training
+    assert model.head.training
+    if strategy == 'linear_probe':
+        assert not model.backbone.training
+    else:
+        assert model.backbone.training
+    if strategy == 'lora':
+        layers, adapters = _t03_verify_projection_sites(
+            model, backbone, sites, options.get('rank', 8), options.get('alpha', 16)
+        )
+        assert len(layers) == 2 * backbone.config.num_hidden_layers
+    pixels = _t03_asymmetric_tensor(torch.empty(2, 3, 28, 28), 42, 1.0)
+    model.zero_grad(set_to_none=True)
+    logits = model(pixels)
+    assert isinstance(logits, torch.Tensor)
+    assert torch.isfinite(logits).all()
+    coefficients = _t03_asymmetric_tensor(logits, 73, 1.0)
+    (logits * coefficients).sum().backward()
+    assert head
+    _assert_gradients(tuple(parameter for _, parameter in head))
+    for name, parameter in head:
+        assert torch.isfinite(parameter.grad).all(), (strategy, name)
+        assert torch.count_nonzero(parameter.grad).item() > 0, (strategy, name)
+    if strategy == 'lora':
+        _assert_gradients(adapters)
+        for (path, _, name, _), layer in zip(sites, layers):
+            key = next(iter(layer.lora_A))
+            a = layer.lora_A[key].weight
+            b = layer.lora_B[key].weight
+            assert torch.isfinite(a.grad).all(), (path, name, 'A')
+            assert torch.isfinite(b.grad).all(), (path, name, 'B')
+            assert (
+                torch.count_nonzero(a.grad).item() > 0
+                or torch.count_nonzero(b.grad).item() > 0
+            ), (path, name, '初始化後 A/B 梯度均為零')
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+def test_c1_linear_probe_effective_head_gradients_after_eval_to_train(model):
+    """驗收標準 1：從 eval 切回 train 後分類頭權重與偏置均有有限非零梯度。"""
+    _t03_check_head_after_eval_to_train(model, 'linear_probe', {})
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+def test_c2_full_effective_head_gradients_after_eval_to_train(model):
+    """驗收標準 2：全量微調從 eval 切回 train 後分類頭各參數梯度有效。"""
+    _t03_check_head_after_eval_to_train(model, 'full', {})
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize(
+    'options',
+    [{}, {'rank': 2, 'alpha': 4}, {'rank': 4, 'alpha': 12}],
+    ids=['defaults', 'rank-2-alpha-4', 'rank-4-alpha-12'],
+)
+def test_c3_lora_initial_effective_gradients_after_eval_to_train(model, options):
+    """驗收標準 3：從 eval 切回 train 後分類頭及各未改寫初始化的低秩分支均有有效梯度。"""
+    _t03_check_head_after_eval_to_train(model, 'lora', options)
