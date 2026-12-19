@@ -20,6 +20,9 @@ import torch
 @pytest.fixture
 def build_loss(monkeypatch):
     """分別監控正式模組首次載入與每次工廠呼叫，包括例外路徑。"""
+    # 在任何可能間接引用 losses 的專案模組前先檢查固定檔案。
+    source_path = Path(__file__).resolve().parents[1] / 'src' / 'chestxraylab' / 'losses.py'
+    _c5_check_loss_source(source_path.read_text(encoding='utf-8-sig'))
     import huggingface_hub
     import safetensors
     import safetensors.torch
@@ -1135,7 +1138,8 @@ def _c5_check_loss_source(source):
     tensor_ops = set(
         'sum mean count_nonzero numel isfinite isnan isinf is_floating_point '
         'all any eq ne gt ge lt le logical_and logical_or logical_not '
-        'add sub mul div true_divide neg abs clone detach squeeze unsqueeze '
+        'add sub subtract mul multiply div divide true_divide neg negative abs absolute '
+        'greater greater_equal less less_equal not_equal eq clone detach squeeze unsqueeze '
         'reshape zeros_like ones_like full_like where equal'.split()
     )
     methods = tensor_ops | set(
@@ -1251,6 +1255,9 @@ def _c5_check_loss_source(source):
         elif isinstance(node, ast.Raise):
             require(node.cause is None and node.exc is not None, node)
             exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            # 流程空殼只會直接拋出此例外，仍須執行正式介面並在鎖定前逐項失敗。
+            if isinstance(node.exc, ast.Name) and node.exc.id == 'NotImplementedError':
+                return
             require(isinstance(exc, ast.Name) and exc.id == 'ValueError', node)
             check(node.exc, local)
         elif isinstance(node, ast.Expr):
@@ -1324,6 +1331,15 @@ def test_c5_pure_tensor_loss_module(build_loss, weighted):
                 raise ValueError('tensor')
             n = total(x.to(dtype=torch.float32), dim=0)
             return nn.BCEWithLogitsLoss(pos_weight=torch.div(x.size(0) - n, n))
+    '''))
+
+    _c5_check_loss_source(dedent('''
+        import torch
+        from torch import divide as ratio
+        def example(x):
+            s = torch.multiply(x.sum(dim=0), 1.0)
+            d = torch.subtract(x.size(0), s)
+            return torch.divide(d, s) + ratio(d, s)
     '''))
 
     # 所有反例僅送入 AST，不匯入、不編譯執行，也不觸碰反例中的路徑。
@@ -1423,3 +1439,63 @@ def test_c5_pure_tensor_loss_module(build_loss, weighted):
     else:
         assert criterion.pos_weight is None
         _assert_unweighted_zero_logits(criterion, targets)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c5_static_rejection_before_import(build_loss, monkeypatch, weighted):
+    """驗收標準 5：兩模式均須在匯入與工廠呼叫前靜態拒絕禁止的相依。"""
+    targets = torch.tensor([[1, 0], [0, 1], [0, 1]])
+    criterion = build_loss(targets, weighted=weighted)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        torch.testing.assert_close(weight.double(), torch.tensor([2.0, 0.5], dtype=torch.float64))
+    else:
+        assert criterion.pos_weight is None
+        _assert_unweighted_zero_logits(criterion, targets)
+
+    source_path = Path(__file__).resolve().parents[1] / 'src' / 'chestxraylab' / 'losses.py'
+    forbidden_source = 'import os\n'
+    original_read = Path.read_text
+    original_check = _c5_check_loss_source
+    rejected = []
+    calls = []
+
+    def probe_read(path, *args, **kwargs):
+        if path == source_path:
+            return forbidden_source
+        return original_read(path, *args, **kwargs)
+
+    def probe_check(source):
+        try:
+            return original_check(source)
+        except AssertionError as exc:
+            rejected.append((source, exc))
+            raise
+
+    def probe_import(name, *args, **kwargs):
+        calls.append(('import', name))
+        pytest.fail('靜態拒絕前已嘗試匯入模組')
+
+    def probe_factory(train_targets, *, weighted):
+        calls.append(('factory', weighted))
+        pytest.fail('靜態拒絕前已嘗試呼叫工廠')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'read_text', probe_read)
+        patch.setitem(globals(), '_c5_check_loss_source', probe_check)
+        patch.setattr(importlib, 'import_module', probe_import)
+        patch.setattr(sys.modules['chestxraylab.losses'], 'build_loss', probe_factory)
+        fixture = globals()['build_loss'].__wrapped__(patch)
+        try:
+            with pytest.raises(AssertionError) as error:
+                next(fixture)
+        finally:
+            fixture.close()
+        assert rejected == [(forbidden_source, error.value)]
+        assert calls == []
