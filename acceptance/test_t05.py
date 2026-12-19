@@ -579,7 +579,7 @@ def test_c4_paired_distinct_scores_same_variable_ranking():
     _check_result(result, zero, zero, [zero], [zero])
 
 
-@pytest.mark.parametrize('column', [1, 2])
+@pytest.mark.parametrize('column', [0, 1, 2])
 @pytest.mark.parametrize('constant', [0, 1])
 @pytest.mark.parametrize('paired', [False, True])
 def test_c6_reject_constant_middle_or_last_target_column(column, constant, paired):
@@ -605,3 +605,101 @@ def test_c6_reject_two_dimensional_ids_matching_flattened_length_only():
     scores = np.array([[0.1], [0.9], [0.2], [0.8]])
     with pytest.raises((TypeError, ValueError)):
         intervals(targets, scores, ids, draws=2)
+
+
+def test_c1_patient_samples_yields_each_draw():
+    """驗收標準 1：直接逐輪取得抽樣索引，指定輪數結束後停止。"""
+    samples = patient_samples(['Z', 'A', 'Z', 'M'], draws=2)
+    _check_samples([next(samples)], [[0, 2, 3, 1]])
+    _check_samples([next(samples)], [[1, 1, 3]])
+    with pytest.raises(StopIteration):
+        next(samples)
+
+
+def test_c3_intervals_preserve_first_patient_order():
+    """驗收標準 3：區間依病人首次出現順序抽樣，兩輪均有效。"""
+    targets = np.array([[0], [1], [0]])
+    scores = np.array([[0.1], [0.5], [0.9]])
+    result = intervals(targets, scores, ['Z', 'A', 'M'], draws=2)
+    roc = (0.5, 0.0125, 0.4875, 2, 2)
+    ap = (0.5, 121 / 240, 53 / 80, 2, 2)
+    _check_result(result, roc, ap, [roc], [ap])
+
+
+@pytest.mark.parametrize('paired', [False, True])
+def test_c4_interleaved_patients_asymmetric_intervals(paired):
+    """驗收標準 4：交錯病人依首次出現順序整群重抽，核對單版及配對的逐欄與 macro 區間。"""
+    ids = ['Z', 'A', 'Z', 'M', 'A']
+    targets = np.array([[0, 1], [1, 0], [1, 1], [0, 0], [1, 0]])
+    scores = np.array([
+        [0.17, 0.52], [0.61, 0.38], [0.84, 0.21], [0.73, 0.66], [0.32, 0.13],
+    ])
+    reference = None
+    if paired:
+        reference = np.array([
+            [0.51, 0.32], [0.26, 0.81], [0.65, 0.95], [0.11, 0.19], [0.94, 0.74],
+        ])
+    result = intervals(targets, scores, ids, reference=reference, draws=3)
+    # 固定三輪為 ZMA、AAM、ZMZ。第二輪僅第二欄及 macro 無效。
+    # 獨立以正負樣本配對計算 AUROC，以各陽性分數門檻的 precision 平均計算 AP。
+    if paired:
+        # 第一欄三輪 AUROC 差為 -1/6、-1、0，AP 差為 -1/9、-4/15、0。
+        # 第二欄有效輪 AUROC 差為 -1/6、-1，AP 差為 -1/4、-4/15。
+        _check_result(
+            result,
+            (-1 / 6, -59 / 120, -7 / 40, 2, 3),
+            (-13 / 72, -287 / 1600, -1937 / 14400, 2, 3),
+            [(-1 / 6, -23 / 24, -1 / 120, 3, 3), (-1 / 6, -47 / 48, -3 / 16, 2, 3)],
+            [(-1 / 9, -233 / 900, -1 / 180, 3, 3), (-1 / 4, -213 / 800, -601 / 2400, 2, 3)],
+        )
+    else:
+        # 第一欄三輪 AUROC 為 2/3、0、1，AP 為 29/36、11/15、1。
+        # 第二欄有效輪 AUROC 為 1/2、0，AP 為 1/2、11/15。
+        _check_result(
+            result,
+            (7 / 12, 241 / 480, 93 / 160, 2, 3),
+            (47 / 72, 1053 / 1600, 12403 / 14400, 2, 3),
+            [(2 / 3, 1 / 30, 59 / 60, 3, 3), (0.5, 1 / 80, 39 / 80, 2, 3)],
+            [(29 / 36, 2653 / 3600, 713 / 720, 3, 3), (0.5, 607 / 1200, 291 / 400, 2, 3)],
+        )
+
+
+@pytest.mark.parametrize('constant', [0, 1])
+@pytest.mark.parametrize('paired', [False, True])
+def test_c6_reject_only_constant_target_column(constant, paired):
+    """驗收標準 6：唯一標籤欄全為零或全為一時，單版及配對均拒絕。"""
+    targets = np.full((4, 1), constant, dtype=int)
+    scores = np.array([[0.1], [0.9], [0.2], [0.8]])
+    reference = 1.0 - scores if paired else None
+    with pytest.raises(ValueError):
+        intervals(targets, scores, ['Z', 'A', 'Z', 'M'], reference=reference, draws=3)
+
+
+@pytest.mark.parametrize('ids', [['Z', 'A', 'Z'], ['Z', 'A', 'Z', 'M', 'A']])
+@pytest.mark.parametrize('paired', [False, True])
+def test_c6_single_column_patient_length_mismatch(ids, paired):
+    """驗收標準 6：單欄影像的病人序列過短或過長時，單版及配對均拒絕。"""
+    targets = np.array([[0], [1], [1], [0]])
+    scores = np.array([[0.17], [0.61], [0.84], [0.73]])
+    reference = 1.0 - scores if paired else None
+    with pytest.raises(ValueError):
+        intervals(targets, scores, ids, reference=reference, draws=3)
+
+
+@pytest.mark.parametrize('column', [0, 1, 2])
+@pytest.mark.parametrize('field', ['single_scores', 'paired_scores', 'reference'])
+@pytest.mark.parametrize('invalid', [-0.01, 1.01, np.nan, np.inf, -np.inf])
+def test_c6_invalid_probability_in_each_column(column, field, invalid):
+    """驗收標準 6：單版與配對均逐欄拒絕非有限或超出機率範圍的分數。"""
+    targets = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 1], [1, 1, 0]])
+    scores = np.array([
+        [0.17, 0.52, 0.93], [0.61, 0.38, 0.14],
+        [0.84, 0.21, 0.76], [0.73, 0.66, 0.35],
+    ])
+    reference = None if field == 'single_scores' else 1.0 - scores
+    if field == 'reference':
+        reference[2, column] = invalid
+    else:
+        scores[2, column] = invalid
+    with pytest.raises(ValueError):
+        intervals(targets, scores, ['Z', 'A', 'Z', 'M'], reference=reference, draws=3)
