@@ -1,0 +1,395 @@
+{
+  "ticket": "T01",
+  "verdict": "fail",
+  "reasons": [
+    "5 個必須先處理的規格問題",
+    "1 筆例子沒有對應的測試"
+  ],
+  "tests": [
+    "acceptance/test_t01.py"
+  ],
+  "fingerprint": "5a052915bf6cf1707cc131778e1ef3d19dff4ec2f33f38114c2d7e8f9dadd4b8",
+  "verifier": "codex_review",
+  "checked_at": "2026-12-19T18:00:34+00:00",
+  "summary": "建議暫緩鎖定。固定模板、樣本數、種子與最佳分數的規則大致一致，但模型識別碼白名單、PNG 完整解碼及錯誤訊息仍有測試漏洞，可能讓違反目標的實作通過驗收。應以背景與目標及已裁決的驗收標準為準，補強測試後再鎖定。",
+  "issues": [
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T01.md:11,39；acceptance/test_t01.py:387-397,989-1008；acceptance/test_t01.py::test_c1_values_come_from_history、acceptance/test_t01.py::test_c3_exact_reason",
+      "detail": "模型識別碼的負例只有換行、Markdown 連結與空字串，正例也沒有涵蓋全部允許字元。若 write_report 僅排除換行、方括號和空字串，仍接受 resnet 50、resnet@50、resnet|50、resnet\\50，現有測試會通過。反過來，錯誤拒絕底線或點的實作也能通過。這會漏掉盲寫例子明列的白名單行為。",
+      "suggestion": "在 acceptance/test_t01.py:387-397 增加 org_A/ResNet-50.v2 的成功案例，並在第 989-1008 行的參數化案例加入空格、@、|、反斜線及單獨尾端換行，逐筆驗證 ValueError、backbone 格式錯誤及舊報告不變。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T01.md:39；acceptance/test_t01.py:1011-1023；acceptance/test_t01.py::test_c3_png_required[empty]、acceptance/test_t01.py::test_c3_png_required[non-image]、acceptance/test_t01.py::test_c3_png_required[truncated-pixels]、acceptance/test_t01.py::test_c3_png_required[gif]",
+      "detail": "四個負例缺乏結構完整但像素無法解碼的 PNG。只檢查 PNG 簽名、基本長度與結尾 IEND，完全不解碼像素，就能拒絕這四個案例並接受現有成功圖。這種實作仍會放行具有完整外框但 IDAT 壓縮資料損壞的圖片，違反可完整解碼的要求。",
+      "suggestion": "在 acceptance/test_t01.py:1011-1023 增加具有合法 PNG 簽名、IHDR、完整 IDAT 與 IEND、各區塊 CRC 正確，但 IDAT 解壓縮必定失敗的獨立合成樣本，驗證 ValueError 與舊報告不變。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T01.md:39；acceptance/test_t01.py:198-206,990-1008；acceptance/test_t01.py::test_c3_exact_reason",
+      "detail": "_reject 在第 206 行先將正式介面的錯誤訊息轉成小寫，再交給 test_c3_exact_reason 做相等比較。若實作回傳「SEED 必須為 42」、「LIMIT 必須為 NULL」或「STRATEGY 必須為 LINEAR_PROBE」，相應案例仍會通過，無法驗證標準明訂的固定訊息。此問題影響該節全部含英文字母的參數化案例。",
+      "suggestion": "修改 acceptance/test_t01.py:206，讓 _reject 保留原始訊息。需要忽略大小寫的既有正規表示式檢查可在各自比對時轉小寫，第 1008 行則直接比較原始字串與固定訊息。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T01.md:39；acceptance/test_t01.py:630-637,648-670,698-715,783-795；acceptance/test_t01.py::test_c3_missing_required_field[train_images]、acceptance/test_t01.py::test_c3_nonfinite_numbers[nan-train_images]、acceptance/test_t01.py::test_c3_distinct_failure_reasons",
+      "detail": "非固定訊息案例只要求正確欄位與原因出現在同一段，沒有排除額外誤報的欄位。若缺少 train_images 時回傳「缺少 train_images；seed 必須為 42」，即使 seed 正確也會通過。若每個錯誤都附加相同的無關訊息，distinct_failure_reasons 的唯一性斷言同樣會通過。這違反單一條件違規只說明實際錯誤欄位的要求。",
+      "suggestion": "在 acceptance/test_t01.py:630-637 增加單一欄位錯誤的排他性檢查，排除其他無關必要欄位的錯誤宣告。第 648-670、698-715 行的單一違規案例共用此檢查，並保留最佳輪與分數相互關聯時所需的說明空間。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T01.md:11,37；acceptance/test_t01.py:75-84,526-540,596-603；acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[formal-1]、acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[formal-2]、acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[formal-3]、acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[nested-1]、acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[nested-2]、acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[nested-3]",
+      "detail": "六個相對路徑案例均將 run_dir 固定在 reports/runs/linear_probe，只改變報告是否位於 summaries 子目錄。若實作忽略 run_dir 的實際位置，固定輸出 runs/linear_probe/curves.png，遇到 summaries 時才加 ../，所有案例仍會通過。盲寫例子的 run/curves.png 與同目錄 curves.png 都會失敗。",
+      "suggestion": "在 acceptance/test_t01.py:526-540 增加自訂 run_dir、報告與曲線同目錄，以及不同名稱的相鄰目錄案例。直接斷言各自的固定預期連結 run/curves.png、curves.png、../runs/linear_probe/curves.png，並保留現有解析至實際檔案的斷言。",
+      "evidence": ""
+    },
+    {
+      "type": "ambiguous",
+      "severity": "question",
+      "where": "tickets/T01.md:9-11,36-39；acceptance/test_t01.py:35-39,42-73,526-603",
+      "detail": "背景要求依 history 順序輸出，但未決定 epoch 為 [2,1]、[1,3]、[1,1] 或 [0,1] 時是否仍屬有效正式成果。現有案例全部從 1 開始連續遞增，無法區分保留原順序、重新排序或拒絕異常紀錄三種行為，也會影響同分採首輪的定義。",
+      "suggestion": "在 tickets/T01.md:37-39 明定是否只接受從 1 開始且連續遞增的 epoch。若允許非連續或亂序，請明定首次最高分依 history 位置判定，並在 acceptance/test_t01.py:526 附近增加相應案例。",
+      "evidence": ""
+    },
+    {
+      "type": "ambiguous",
+      "severity": "question",
+      "where": "tickets/T01.md:7,9,38-39；acceptance/test_t01.py:28-39,658-670",
+      "detail": "驗收標準只明定拒絕非有限數字，未回答有限但不合理的正式指標是否也應拒絕。例如 AUROC=-0.01 或 1.01、負的 loss、負耗時、負 GPU 峰值，以及可訓練參數超過總參數。直接轉錄與拒絕產生報告會造成不同的正式成果判定。",
+      "suggestion": "在 tickets/T01.md:38-39 明定必要數值僅檢查有限性，或同時要求 AUROC 位於 [0,1]、loss 與資源數值非負、參數數量符合凍結骨幹的關係。依裁決在 acceptance/test_t01.py:670 後補上邊界成功與失敗案例。",
+      "evidence": ""
+    },
+    {
+      "type": "ambiguous",
+      "severity": "question",
+      "where": "tickets/T01.md:11,39；acceptance/test_t01.py:387-397,989-1008",
+      "detail": "模型識別碼要求使用英數字、底線、點、斜線及連字號，同時禁止 Markdown，但未定義兩者重疊時的優先規則。例如 __resnet50__ 完全由允許字元組成，卻可能渲染為粗體。另未明定是否接受 ../resnet50、純標點或非 ASCII 英數字。不同解讀會改變正式報告可接受的模型名稱。",
+      "suggestion": "在 tickets/T01.md:11 明定英數字是否限 ASCII、識別碼是否必須含英數字，以及 Markdown 強調語法和相對路徑片段是否禁止。依裁決在 acceptance/test_t01.py:387-397、989-1008 增加對應的正反案例。",
+      "evidence": ""
+    }
+  ],
+  "downgraded": 0,
+  "examples": [
+    {
+      "criterion": "1. 依 history.json 呈現模型名稱、凍結骨幹策略、種子、可訓練與總參數、train 與 val 張數、最佳 epoch 及 val macro AUROC。兩輪 0.65、0.71 時最佳為第 2 輪 0.71，同分採首輪。",
+      "input": "模型 facebook/dinov2-base，strategy=linear_probe，seed=42，limit=null，可訓練參數 10766，總參數 86591234，train=77706，val=8783，兩輪 AUROC 分別為 0.65、0.71。",
+      "expected": "依固定模板呈現上述設定及參數，策略為 Linear Probe（凍結骨幹），最佳 epoch 為 2，最佳 val macro AUROC 為 0.710000。",
+      "test": "acceptance/test_t01.py::test_c1_summary_and_first_maximum[scores0-2-0.71]"
+    },
+    {
+      "criterion": "1. 依 history.json 呈現模型名稱、凍結骨幹策略、種子、可訓練與總參數、train 與 val 張數、最佳 epoch 及 val macro AUROC。兩輪 0.65、0.71 時最佳為第 2 輪 0.71，同分採首輪。",
+      "input": "兩輪 AUROC 均為 0.71，best_epoch=1，best_val_macro_auroc=0.71。",
+      "expected": "最佳 epoch 為 1，最佳 val macro AUROC 為 0.710000，保留兩輪資料。",
+      "test": "acceptance/test_t01.py::test_c1_summary_and_first_maximum[scores1-1-0.71]"
+    },
+    {
+      "criterion": "1. 依 history.json 呈現模型名稱、凍結骨幹策略、種子、可訓練與總參數、train 與 val 張數、最佳 epoch 及 val macro AUROC。兩輪 0.65、0.71 時最佳為第 2 輪 0.71，同分採首輪。",
+      "input": "模型改為 synthetic/probe-backbone，可訓練參數改為 12345，總參數改為 98765432。",
+      "expected": "模型名稱與兩項參數量均隨 history.json 改變，整數不加千分位。",
+      "test": "acceptance/test_t01.py::test_c1_values_come_from_history"
+    },
+    {
+      "criterion": "2. 各 epoch 依固定模板顯示訓練及驗證 loss、val macro AUROC、含驗證的 epoch 秒數與 GPU 記憶體峰值（GiB），附相對於報告的曲線連結。單輪時也須產生報告。",
+      "input": "只有第 1 輪，train_loss=0.48、val_loss=0.53、val_macro_auroc=0.65、epoch_seconds=123.5、gpu_peak_gb=4.25，輸出位於 reports/M2_summary.md。",
+      "expected": "產生單輪報告，資料列為「| 1 | 0.480000 | 0.530000 | 0.650000 | 123.500000 | 4.250000 |」，曲線連結為 ![訓練曲線](runs/linear_probe/curves.png)。",
+      "test": "acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[formal-1]"
+    },
+    {
+      "criterion": "2. 各 epoch 依固定模板顯示訓練及驗證 loss、val macro AUROC、含驗證的 epoch 秒數與 GPU 記憶體峰值（GiB），附相對於報告的曲線連結。單輪時也須產生報告。",
+      "input": "三輪 AUROC 依序為 0.73、0.84、0.79，輸出位於 reports/summaries/M2_summary.md，曲線位於 reports/runs/linear_probe/curves.png。",
+      "expected": "依序呈現三輪全部指標，最佳輪為第 2 輪，曲線連結為 ![訓練曲線](../runs/linear_probe/curves.png)。",
+      "test": "acceptance/test_t01.py::test_c2_epoch_metrics_and_relative_curve[nested-3]"
+    },
+    {
+      "criterion": "3. 缺必要欄位、非有限數字、空 history、曲線缺失、最佳輪次或分數與 history 不符、非 42 種子、limit 非空、train 或 val 數量不符，均須拋出 ValueError 提示原因且不得覆寫正式報告。\n   僅接受 strategy 為 linear_probe。最佳分數須與原始最高分精確相等，先檢查再格式化。曲線必須是可完整解碼的 PNG。違反以上條件或模型識別碼格式亦須 ValueError 並保留舊報告。單一條件違規只說明實際錯誤欄位，固定訊息見 test_c3_exact_reason。",
+      "input": "第一輪資料完整，第二輪缺少 gpu_peak_gb，已有舊報告。",
+      "expected": "拋出 ValueError，指出缺少 gpu_peak_gb，舊報告逐位元組保持不變。",
+      "test": "acceptance/test_t01.py::test_c3_missing_required_field[history.1.gpu_peak_gb]"
+    },
+    {
+      "criterion": "3. 缺必要欄位、非有限數字、空 history、曲線缺失、最佳輪次或分數與 history 不符、非 42 種子、limit 非空、train 或 val 數量不符，均須拋出 ValueError 提示原因且不得覆寫正式報告。\n   僅接受 strategy 為 linear_probe。最佳分數須與原始最高分精確相等，先檢查再格式化。曲線必須是可完整解碼的 PNG。違反以上條件或模型識別碼格式亦須 ValueError 並保留舊報告。單一條件違規只說明實際錯誤欄位，固定訊息見 test_c3_exact_reason。",
+      "input": "第二輪 epoch_seconds=NaN，其餘必要欄位正常。",
+      "expected": "拋出 ValueError，指出 epoch_seconds 為非有限數字，保留舊報告。",
+      "test": "acceptance/test_t01.py::test_c3_nonfinite_numbers[nan-history.1.epoch_seconds]"
+    },
+    {
+      "criterion": "3. 缺必要欄位、非有限數字、空 history、曲線缺失、最佳輪次或分數與 history 不符、非 42 種子、limit 非空、train 或 val 數量不符，均須拋出 ValueError 提示原因且不得覆寫正式報告。\n   僅接受 strategy 為 linear_probe。最佳分數須與原始最高分精確相等，先檢查再格式化。曲線必須是可完整解碼的 PNG。違反以上條件或模型識別碼格式亦須 ValueError 並保留舊報告。單一條件違規只說明實際錯誤欄位，固定訊息見 test_c3_exact_reason。",
+      "input": "兩輪 AUROC 分別為 0.65、0.71，卻宣告 best_epoch=1、best_val_macro_auroc=0.65。",
+      "expected": "拋出 ValueError，說明宣告的最佳結果與最高分不符，保留舊報告。",
+      "test": "acceptance/test_t01.py::test_c3_consistent_but_not_maximum"
+    },
+    {
+      "criterion": "3. 缺必要欄位、非有限數字、空 history、曲線缺失、最佳輪次或分數與 history 不符、非 42 種子、limit 非空、train 或 val 數量不符，均須拋出 ValueError 提示原因且不得覆寫正式報告。\n   僅接受 strategy 為 linear_probe。最佳分數須與原始最高分精確相等，先檢查再格式化。曲線必須是可完整解碼的 PNG。違反以上條件或模型識別碼格式亦須 ValueError 並保留舊報告。單一條件違規只說明實際錯誤欄位，固定訊息見 test_c3_exact_reason。",
+      "input": "兩輪 AUROC 均為 0.71，卻宣告 best_epoch=2。",
+      "expected": "拋出 ValueError，指出同分須採首次最高分輪次，保留舊報告。",
+      "test": "acceptance/test_t01.py::test_c3_later_tied_epoch"
+    },
+    {
+      "criterion": "3. 缺必要欄位、非有限數字、空 history、曲線缺失、最佳輪次或分數與 history 不符、非 42 種子、limit 非空、train 或 val 數量不符，均須拋出 ValueError 提示原因且不得覆寫正式報告。\n   僅接受 strategy 為 linear_probe。最佳分數須與原始最高分精確相等，先檢查再格式化。曲線必須是可完整解碼的 PNG。違反以上條件或模型識別碼格式亦須 ValueError 並保留舊報告。單一條件違規只說明實際錯誤欄位，固定訊息見 test_c3_exact_reason。",
+      "input": "curves.png 僅保留合成 PNG 的前 42 個位元組。",
+      "expected": "拋出 ValueError，訊息提及 PNG 或曲線，舊報告保持不變。",
+      "test": "acceptance/test_t01.py::test_c3_png_required[truncated-pixels]"
+    },
+    {
+      "criterion": "3. 缺必要欄位、非有限數字、空 history、曲線缺失、最佳輪次或分數與 history 不符、非 42 種子、limit 非空、train 或 val 數量不符，均須拋出 ValueError 提示原因且不得覆寫正式報告。\n   僅接受 strategy 為 linear_probe。最佳分數須與原始最高分精確相等，先檢查再格式化。曲線必須是可完整解碼的 PNG。違反以上條件或模型識別碼格式亦須 ValueError 並保留舊報告。單一條件違規只說明實際錯誤欄位，固定訊息見 test_c3_exact_reason。",
+      "input": "config.backbone='resnet@50'，其他欄位均有效。",
+      "expected": "拋出 ValueError，指出 backbone 格式錯誤，保留舊報告。",
+      "test": ""
+    },
+    {
+      "criterion": "4. 報告標記「非醫療用途」，嚴格比對固定模板全文，不列 test 成績或臨床推論。",
+      "input": "合成 history 額外包含 test_macro_auroc=0.9347、其他 test 指標、臨床診斷及治療建議，逐輪資料亦含額外推論。",
+      "expected": "UTF-8 報告逐行符合固定模板，包含「非醫療用途」，不轉錄額外成績、診斷或治療建議。",
+      "test": "acceptance/test_t01.py::test_c4_nonmedical_validation_only"
+    },
+    {
+      "criterion": "4. 報告標記「非醫療用途」，嚴格比對固定模板全文，不列 test 成績或臨床推論。",
+      "input": "第 2、3 輪 AUROC 分別為 0.84、0.8400000001，最佳輪為第 3 輪，另有額外 note、train_seconds，第一輪 train_loss=0.58293781。",
+      "expected": "最佳輪仍為第 3 輪，兩輪 AUROC 均顯示 0.840000，第一輪 train_loss 顯示 0.582938，額外欄位不轉錄。",
+      "test": "acceptance/test_t01.py::test_c1_close_scores_before_rounding"
+    }
+  ],
+  "blind": {
+    "examples": [
+      {
+        "situation": "一般情況，完整的兩輪正式訓練成果，作為以下例子的基準輸入 A",
+        "input": "run_dir=Path('reports/runs/linear_probe')，output=Path('reports/M2_summary.md')，curves.png 存在，history.json={\"config\":{\"backbone\":\"resnet50\",\"seed\":42,\"limit\":null},\"strategy\":\"linear_probe\",\"trainable_parameters\":28686,\"total_parameters\":23536718,\"train_images\":77706,\"val_images\":8783,\"best_epoch\":2,\"best_val_macro_auroc\":0.8123456,\"history\":[{\"epoch\":1,\"train_loss\":0.5,\"val_loss\":0.45,\"val_macro_auroc\":0.75,\"epoch_seconds\":120.25,\"gpu_peak_gb\":3.5},{\"epoch\":2,\"train_loss\":0.4,\"val_loss\":0.35,\"val_macro_auroc\":0.8123456,\"epoch_seconds\":119.125,\"gpu_peak_gb\":3.75}]}。此例以 null 表示未限制樣本，該表示法待確認。",
+        "expected": "若 null 為正式的未限制樣本表示法，則以 UTF-8 寫出以下完整內容，不啟動訓練、不評估 test：\n# M2 Linear Probe\n\n非醫療用途\n\n- 模型：resnet50\n- 策略：Linear Probe（凍結骨幹）\n- 種子：42\n- 可訓練參數：28686\n- 總參數：23536718\n- 訓練影像：77706\n- 驗證影像：8783\n- 最佳 epoch：2\n- 最佳 val macro AUROC：0.812346\n\n| Epoch | Train loss | Val loss | Val macro AUROC | 耗時（含驗證，秒） | GPU 記憶體峰值（GiB） |\n|---:|---:|---:|---:|---:|---:|\n| 1 | 0.500000 | 0.450000 | 0.750000 | 120.250000 | 3.500000 |\n| 2 | 0.400000 | 0.350000 | 0.812346 | 119.125000 | 3.750000 |\n\n![訓練曲線](runs/linear_probe/curves.png)",
+        "basis": "「從 history.json 和 curves.png 產生 UTF-8 Markdown」、「只輸出以下內容，依 history 順序重複資料列。整數不分組，浮點顯示六位小數，路徑相對於 output.parent，使用正斜線。」以及固定 Markdown 模板。"
+      },
+      {
+        "situation": "暫存目錄中的合成資料，以下例子均以 A 的未限制樣本設定有效為前提",
+        "input": "沿用 A，改為 run_dir=Path('tmp/case01/run')，output=Path('tmp/case01/M2_summary.md')，合成 history.json 與 curves.png 均位於 tmp/case01/run。",
+        "expected": "成功產生與 A 相同的報告，圖片連結改為 ![訓練曲線](run/curves.png)，不讀取正式成果、不啟動訓練、不評估 test。",
+        "basis": "「驗收在暫存目錄以合成 history 進行」、「驗收只用合成資料，正式成果由主對話在驗收後讀取。」"
+      },
+      {
+        "situation": "輸出目錄與訓練目錄為相鄰目錄",
+        "input": "沿用 A，run_dir=Path('tmp/runs/linear_probe')，output=Path('tmp/docs/M2_summary.md')。",
+        "expected": "報告圖片連結為 ![訓練曲線](../runs/linear_probe/curves.png)。",
+        "basis": "「路徑相對於 output.parent，使用正斜線。」"
+      },
+      {
+        "situation": "輸出報告與曲線位於同一目錄",
+        "input": "沿用 A，run_dir=Path('tmp/run')，output=Path('tmp/run/M2_summary.md')。",
+        "expected": "報告圖片連結為 ![訓練曲線](curves.png)。",
+        "basis": "「路徑相對於 output.parent，使用正斜線。」"
+      },
+      {
+        "situation": "模型識別碼包含所有明列允許的字元種類",
+        "input": "沿用 A，config.backbone='org_A/ResNet-50.v2'。",
+        "expected": "成功產生報告，模型列為「- 模型：org_A/ResNet-50.v2」。",
+        "basis": "「模型欄只接受一般模型識別碼（英數字、底線、點、斜線與連字號）」。"
+      },
+      {
+        "situation": "模型識別碼包含換行",
+        "input": "沿用 A，config.backbone='resnet50\\n# 偽造標題'，舊報告內容為「舊報告」。",
+        "expected": "拒絕此模型識別碼，不產生包含偽造標題的報告。",
+        "basis": "「不可夾帶換行或 Markdown。」"
+      },
+      {
+        "situation": "模型識別碼包含 Markdown 連結",
+        "input": "沿用 A，config.backbone='[resnet50](https://example.com)'。",
+        "expected": "拒絕此模型識別碼，不將該 Markdown 連結寫入報告。",
+        "basis": "「模型欄只接受一般模型識別碼（英數字、底線、點、斜線與連字號），不可夾帶換行或 Markdown。」"
+      },
+      {
+        "situation": "模型識別碼包含允許清單之外的字元",
+        "input": "分別沿用 A，將 config.backbone 設為 'resnet 50'、'resnet@50'、'resnet|50'、'resnet\\\\50'。",
+        "expected": "四組輸入均拒絕，不將這些識別碼寫入報告。",
+        "basis": "「模型欄只接受一般模型識別碼（英數字、底線、點、斜線與連字號）」。"
+      },
+      {
+        "situation": "額外欄位與逐類分析不轉錄",
+        "input": "沿用 A，增加頂層 test_macro_auroc=0.99、per_class={'Pneumonia':0.91}、config.optimizer='AdamW'，並在 history[0] 增加 learning_rate=0.001、train_seconds=100.0。",
+        "expected": "輸出與 A 完全相同，不含 test_macro_auroc、Pneumonia、AdamW、learning_rate 或 train_seconds。第一輪耗時仍為 120.250000。",
+        "basis": "「額外欄位不轉錄。逐類分析另附於公開文件，非函式輸出。」「以 epoch_seconds 呈現含驗證的時間。」"
+      },
+      {
+        "situation": "非最佳輪也必須完整呈現，最佳輪位於第一輪",
+        "input": "沿用 A，history[0].val_macro_auroc=0.9，history[1].val_macro_auroc=0.8，best_epoch=1，best_val_macro_auroc=0.9。",
+        "expected": "最佳 epoch 顯示 1，最佳 val macro AUROC 顯示 0.900000。表格依序保留第 1、2 輪，分數分別為 0.900000、0.800000。",
+        "basis": "「依 history 順序重複資料列」以及模板中的最佳 epoch 與最佳 val macro AUROC。"
+      },
+      {
+        "situation": "只有一輪紀錄，位於非空紀錄的最小數量",
+        "input": "沿用 A，history 僅保留原本第一輪，best_epoch=1，best_val_macro_auroc=0.75。",
+        "expected": "成功產生報告，最佳 epoch 為 1，最佳分數為 0.750000，表格只有一筆資料列。",
+        "basis": "「空紀錄」應拒絕，且「依 history 順序重複資料列」。"
+      },
+      {
+        "situation": "零輪紀錄",
+        "input": "沿用 A，history=[]，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明 history 為空，output 內容仍為「舊報告」。",
+        "basis": "「空紀錄……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "種子低於指定值",
+        "input": "沿用 A，config.seed=41，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明 seed 必須為 42，output 內容仍為「舊報告」。",
+        "basis": "「seed 非 42 應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "種子剛好等於指定值",
+        "input": "沿用 A，config.seed=42。",
+        "expected": "通過種子檢查，成功報告包含「- 種子：42」。",
+        "basis": "「seed 非 42」應拒絕，固定模板指定「- 種子：42」。"
+      },
+      {
+        "situation": "種子高於指定值",
+        "input": "沿用 A，config.seed=43，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明 seed 必須為 42，output 內容仍為「舊報告」。",
+        "basis": "「seed 非 42 應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "訓練影像比完整數量少一張，且明確限制樣本",
+        "input": "沿用 A，config.limit=77705，train_images=77705，val_images=8783，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明樣本受限，output 內容仍為「舊報告」。",
+        "basis": "「模擬完整 train 77,706、val 8,783」、「樣本受限……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "訓練與驗證影像數剛好等於完整數量",
+        "input": "沿用 A，train_images=77706，val_images=8783。",
+        "expected": "通過完整樣本數檢查，報告包含「- 訓練影像：77706」與「- 驗證影像：8783」，數字不加千分位。",
+        "basis": "「模擬完整 train 77,706、val 8,783」、「整數不分組」以及固定模板。"
+      },
+      {
+        "situation": "驗證影像比完整數量少一張，且明確限制樣本",
+        "input": "沿用 A，config.limit=8782，train_images=8782，val_images=8782，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明樣本受限，output 內容仍為「舊報告」。",
+        "basis": "「模擬完整 train 77,706、val 8,783」、「樣本受限……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "明顯受限的小樣本訓練",
+        "input": "沿用 A，config.limit=100，train_images=100，val_images=100，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明樣本受限，output 內容仍為「舊報告」。",
+        "basis": "「樣本受限……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "缺少必要的設定欄位",
+        "input": "以 A 為基礎分別建立四組獨立輸入，每組依序只刪除 config、config.backbone、config.seed、config.limit 其中之一，output 原有內容均為「舊報告」。",
+        "expected": "每組均拋出 ValueError，說明缺少對應設定或必要欄位，output 內容仍為「舊報告」。",
+        "basis": "「必要欄位為 config.backbone、config.seed、config.limit」及「缺欄位……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "缺少其他頂層必要欄位",
+        "input": "以 A 為基礎分別建立八組獨立輸入，每組只刪除 strategy、trainable_parameters、total_parameters、train_images、val_images、best_epoch、best_val_macro_auroc、history 其中之一，output 原有內容均為「舊報告」。",
+        "expected": "每組均拋出 ValueError，說明缺少對應必要欄位，output 內容仍為「舊報告」。",
+        "basis": "「必要欄位為……strategy（linear_probe）、trainable_parameters、total_parameters、train_images、val_images、best_epoch、best_val_macro_auroc、history。」及缺欄位的錯誤處理規定。"
+      },
+      {
+        "situation": "第一輪缺少必要欄位",
+        "input": "以 A 為基礎分別建立六組獨立輸入，每組只刪除 history[0] 的 epoch、train_loss、val_loss、val_macro_auroc、epoch_seconds、gpu_peak_gb 其中之一，output 原有內容均為「舊報告」。",
+        "expected": "每組均拋出 ValueError，說明該輪缺少對應必要欄位，output 內容仍為「舊報告」。",
+        "basis": "「每輪必要欄位為 epoch、train_loss、val_loss、val_macro_auroc、epoch_seconds、gpu_peak_gb」及缺欄位的錯誤處理規定。"
+      },
+      {
+        "situation": "後續輪次缺少必要欄位",
+        "input": "沿用 A，只刪除 history[1].gpu_peak_gb，第一輪維持完整，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明缺少 GPU 峰值欄位，output 內容仍為「舊報告」，不留下只寫完第一輪的報告。",
+        "basis": "「每輪必要欄位」及「缺欄位……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "逐輪數值出現非有限數字",
+        "input": "分別沿用 A，建立 history[0].train_loss=NaN、history[0].val_loss=Infinity、history[0].val_macro_auroc=-Infinity、history[1].epoch_seconds=NaN、history[1].gpu_peak_gb=Infinity 五組獨立輸入，output 原有內容均為「舊報告」。",
+        "expected": "每組均拋出 ValueError，說明數值非有限，output 內容仍為「舊報告」。",
+        "basis": "「非有限數字……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "摘要分數出現非有限數字",
+        "input": "分別沿用 A，將 best_val_macro_auroc 設為 NaN、Infinity、-Infinity，output 原有內容均為「舊報告」。",
+        "expected": "三組均拋出 ValueError，說明數值非有限，output 內容仍為「舊報告」。",
+        "basis": "「非有限數字……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "缺少訓練曲線",
+        "input": "沿用 A，history.json 完整，但 reports/runs/linear_probe/curves.png 不存在，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明缺少 curves.png，output 內容仍為「舊報告」。",
+        "basis": "「缺曲線……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "最佳輪低於實際紀錄的第一輪",
+        "input": "沿用 A，best_epoch=0，history 中只有 epoch=1、2，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明最佳輪不存在於紀錄中，output 內容仍為「舊報告」。",
+        "basis": "「最佳輪與分數矛盾……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "最佳輪高於實際紀錄的最後一輪",
+        "input": "沿用 A，best_epoch=3，history 中只有 epoch=1、2，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明最佳輪不存在於紀錄中，output 內容仍為「舊報告」。",
+        "basis": "「最佳輪與分數矛盾……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "最佳分數低於指定輪次的實際分數",
+        "input": "沿用 A，best_epoch=2，best_val_macro_auroc=0.7，第 2 輪 val_macro_auroc=0.8123456，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明最佳輪與最佳分數不一致，output 內容仍為「舊報告」。",
+        "basis": "「最佳輪與分數矛盾……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "最佳分數等於指定輪次的實際最高分",
+        "input": "沿用 A，best_epoch=2，best_val_macro_auroc=0.8123456，第 2 輪 val_macro_auroc=0.8123456。",
+        "expected": "通過最佳輪與分數一致性檢查，摘要與第 2 輪均顯示 0.812346。",
+        "basis": "「最佳輪與分數矛盾」應拒絕，且「浮點顯示六位小數」。"
+      },
+      {
+        "situation": "最佳分數高於指定輪次的實際分數",
+        "input": "沿用 A，best_epoch=2，best_val_macro_auroc=0.95，第 2 輪 val_macro_auroc=0.8123456，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明最佳輪與最佳分數不一致，output 內容仍為「舊報告」。",
+        "basis": "「最佳輪與分數矛盾……應拋出 ValueError 說明原因並保留舊報告。」"
+      },
+      {
+        "situation": "指定輪次與摘要分數相符，但另一輪分數更高",
+        "input": "沿用 A，best_epoch=1，best_val_macro_auroc=0.75，第 1 輪分數為 0.75，第 2 輪分數為 0.8123456，output 原有內容為「舊報告」。",
+        "expected": "拋出 ValueError，說明指定最佳輪並非最高 val macro AUROC 所在輪次，output 內容仍為「舊報告」。",
+        "basis": "模板要求呈現「最佳 epoch」及「最佳 val macro AUROC」，且「最佳輪與分數矛盾」應拒絕。"
+      },
+      {
+        "situation": "策略不是 Linear Probe",
+        "input": "沿用 A，strategy='full_finetune'。",
+        "expected": "不接受此成果作為正式 Linear Probe 報告，不將其標示為「Linear Probe（凍結骨幹）」。",
+        "basis": "「必要欄位為……strategy（linear_probe）」及固定模板「- 策略：Linear Probe（凍結骨幹）」。"
+      },
+      {
+        "situation": "浮點數補零、六位小數及進位",
+        "input": "沿用 A，history[0].train_loss=0.1，history[0].val_loss=0.1234564，history[0].val_macro_auroc=0.7123456，history[0].epoch_seconds=90.0，history[0].gpu_peak_gb=4.125。",
+        "expected": "第一輪資料列為「| 1 | 0.100000 | 0.123456 | 0.712346 | 90.000000 | 4.125000 |」。",
+        "basis": "「浮點顯示六位小數」及固定表格欄位順序。"
+      },
+      {
+        "situation": "GPU 峰值直接以 GiB 呈現",
+        "input": "沿用 A，history[0].gpu_peak_gb=8.25，history[0].epoch_seconds=61.5。",
+        "expected": "第一輪最後兩欄為「61.500000 | 8.250000」，表頭分別為「耗時（含驗證，秒）」與「GPU 記憶體峰值（GiB）」。",
+        "basis": "「gpu_peak_gb（單位 GiB）。以 epoch_seconds 呈現含驗證的時間。」"
+      }
+    ],
+    "open_questions": [
+      "config.limit 的正式未限制表示法是 null、0、-1，還是其他值？",
+      "若 config.limit=77706 或 77707，實際 train_images=77706、val_images=8783，應依設定存在限制而拒絕，還是依實際樣本完整而接受？",
+      "未設定樣本限制時，train_images=77705 或 77707、val_images=8783 是否都必須拒絕？完整訓練數量要求精確相等，還是只要求不少於 77706？",
+      "未設定樣本限制時，train_images=77706、val_images=8782 或 8784 是否都必須拒絕？完整驗證數量要求精確相等，還是只要求不少於 8783？",
+      "若兩輪 val_macro_auroc 都是 0.9，best_epoch 可以指向任一輪，還是必須選擇最早或最晚的一輪？",
+      "最佳分數一致性採原始數值完全相等、六位小數相等，還是允許誤差？例如 0.8123456 與 0.8123457 是否視為一致？",
+      "history 的 epoch 若為 [2,1]、[1,3]、[1,1] 或 [0,1]，應照原始順序輸出，還是拒絕非遞增、跳號、重複或從零開始的紀錄？",
+      "有限但超出一般指標範圍的 AUROC，例如 -0.01、0、1、1.01，哪些應接受？",
+      "train_loss、val_loss、epoch_seconds、gpu_peak_gb 若為 -0.1 或 0，是否應拒絕？",
+      "trainable_parameters=0、trainable_parameters=total_parameters，或 trainable_parameters 比 total_parameters 多 1 時，是否仍可視為符合凍結骨幹的正式成果？",
+      "模型識別碼為空字串、'.'、'..'、'/'、'../resnet50' 或 '__resnet50__' 時，是否符合一般模型識別碼的要求？允許字元與 Markdown 語法重疊時如何判定？",
+      "模型識別碼中的英數字是否限於 ASCII，例如 '模型50' 或 'ResNet５０' 是否接受？",
+      "strategy='full_finetune' 或模型識別碼違規時，是否也必須拋出 ValueError、說明原因並保留舊報告？",
+      "history.json 不存在、無法解析，或 curves.png 存在但為空檔或損毀圖片時，是否必須拋出 ValueError 並保留舊報告？",
+      "除了必要欄位與完整樣本數之外，是否需要額外判定訓練已成功完成？例如額外欄位 status='failed'，但所有必要欄位及曲線均完整時，是否拒絕？",
+      "額外欄位含有非有限數字，例如 test_macro_auroc=NaN，應忽略該欄位，還是拒絕整份成果？",
+      "若 output.parent 尚不存在，應自動建立目錄，還是讓報告產生失敗？"
+    ]
+  }
+}
