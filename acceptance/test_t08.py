@@ -644,7 +644,7 @@ def test_c3_nonfinite_cell_at_each_required_key(key_count, position, value, base
         pointing_game(heatmaps, boxes)
 
 
-@pytest.mark.parametrize('key_position', [0, 2], ids=['first-key', 'last-key'])
+@pytest.mark.parametrize('key_position', [0, 1, 2], ids=['first-key', 'middle-key', 'last-key'])
 @pytest.mark.parametrize('length', _T08_LENGTHS)
 @pytest.mark.parametrize(
     ('coordinate', 'value'),
@@ -660,7 +660,7 @@ def test_c3_nonfinite_cell_at_each_required_key(key_count, position, value, base
     ],
 )
 def test_c3_invalid_box_positions_across_keys(key_position, length, coordinate, value):
-    """驗收標準 3：多鍵首末的任一框無效均須拒絕，即使先前已有框命中。"""
+    """驗收標準 3：多鍵首中末的任一框無效均須拒絕，即使先前已有框命中。"""
     target = _T08_KEYS[key_position]
     valid_box = (100, 100, 10, 10)
     invalid_box = list(valid_box)
@@ -683,6 +683,15 @@ def test_c3_invalid_box_positions_across_keys(key_position, length, coordinate, 
             }
             if hit_position is not None:
                 expected['Mass'] = {'hits': 2, 'count': 2, 'rate': 1.0}
+            if key_position == 1:
+                expected = {
+                    'Mass': {'hits': 2, 'count': 2, 'rate': 1.0},
+                    'Nodule': {
+                        'hits': 0 if hit_position is None else 1,
+                        'count': 1,
+                        'rate': 0.0 if hit_position is None else 1.0,
+                    },
+                }
             _assert_scores(pointing_game(heatmaps, boxes), expected)
 
             heatmaps = {key: np.array([[1.0]]) for key in _T08_KEYS}
