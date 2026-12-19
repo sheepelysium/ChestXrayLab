@@ -3,33 +3,33 @@
   "verdict": "fail",
   "criteria": [
     {
-      "criterion": "1. 正式設定、參數、樣本數及首次最高分輪次",
+      "criterion": "1. 正式設定、參數、樣本數及首次最高分輪次與分數",
       "status": "pass",
       "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c1_summary_and_first_maximum、test_c1_values_come_from_history、test_c1_close_scores_before_rounding、test_c1_recorded_epoch_and_order 均通過。"
+      "output_summary": "test_c1_summary_and_first_maximum、test_c1_values_come_from_history、test_c1_close_scores_before_rounding、test_c1_recorded_epoch_and_order 均通過。實作依原始分數及 history 順序選取最佳紀錄。"
     },
     {
-      "criterion": "2. 逐輪指標、固定模板、單輪報告及相對曲線連結",
+      "criterion": "2. 逐輪指標、單輪報告及相對曲線連結",
       "status": "pass",
       "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的六組參數化案例均通過，涵蓋一至三輪及兩種輸出位置。"
+      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的正式及巢狀目錄、單輪至三輪共六個案例均通過。數值、單位、順序及相對路徑符合模板。"
     },
     {
-      "criterion": "3. 無效輸入須指出實際原因並保留舊報告",
+      "criterion": "3. 拒絕違規輸入、正確提示原因並保留舊報告",
       "status": "fail",
       "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "鎖定測試及獨立回歸均通過，但獨立回歸對未指定逐字模板的錯誤及英文大小寫施加額外限制，與票券第 15 行不符。"
+      "output_summary": "鎖定測試及獨立回歸均通過，但 acceptance/test_t01.py::test_c3_later_tied_epoch 第760–773行未限定實際違規欄位。若將同分選錯輪次的例外改為「best_val_macro_auroc 必須採首次最高分」，現有斷言仍會通過，獨立回歸也未涵蓋此同分錯誤情境。現行實作第71–72行正確指出 best_epoch。"
     },
     {
-      "criterion": "4. 非醫療用途、固定模板全文及排除 test 成績與臨床推論",
+      "criterion": "4. 非醫療用途、固定模板及排除官方 test 成績與臨床推論",
       "status": "pass",
       "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c4_nonmedical_validation_only 及成功案例共用的 _assert_fixed_report 全文比對均通過。"
+      "output_summary": "test_c4_nonmedical_validation_only 及成功案例共用的 _assert_fixed_report 均通過。實作僅輸出指定欄位，未轉錄額外成績或臨床內容。"
     }
   ],
-  "summary": "規格問題：tickets/T01.md:15、42–43 指定只有 test_c3_exact_reason 所列錯誤採固定文字，英文大小寫依 _reject 正規化。tests/test_probe_report_regression.py::test_single_run_violation_has_one_reason（154、170 行）卻要求空 history 逐字符合指定文字，並區分英文大小寫。tests/test_probe_report_regression.py::test_curve_errors_do_not_blame_run_fields（185–186 行）也要求曲線錯誤逐字相等。例如「history 不得為空」或「缺少曲線 curves.png」均能正確指出唯一原因並保留舊檔，卻會遭獨立回歸拒絕。判斷原意應以票券第 15 行為準，建議固定訊息先正規化大小寫，其餘驗證錯誤欄位、原因及舊檔完整性。實際執行共 197 項通過，含鎖定 168 項及獨立回歸 29 項。已核對鎖定版本及 git diff HEAD，未發現實作作弊、異常資料存取或受保護流程變更。acceptance_modified、watch_changed 均為空。未修改專案檔案，未啟動訓練或官方 test。"
+  "summary": "規格問題：tickets/T01.md 第15、42–43行要求單一違規只指出實際錯誤欄位，但 acceptance/test_t01.py::test_c3_later_tied_epoch 第760–773行允許以 best_val_macro_auroc 誤報同分選錯輪次，且 tests/test_probe_report_regression.py::test_single_run_violation_has_one_reason 第124–176行使用不同分數，未補足此情境。原意應以首次最高分紀錄的 best_epoch 為準。建議在獨立回歸加入同分卻宣告後一輪的案例，精確核對「best_epoch 必須為首次最高分輪次」並確認舊檔保留。實際執行鎖定168項及獨立回歸29項，共197項全數通過。現行實作未發現上述誤報、硬編碼測試答案、異常資料存取或作弊。acceptance_modified 與 watch_changed 均為空。首次執行因 Python 版本路徑混用失敗，清除當次程序的環境路徑後，以專案 .venv 的 Python 3.12.11 完成驗證。未修改專案檔案、啟動訓練或評估官方 test。"
 }
