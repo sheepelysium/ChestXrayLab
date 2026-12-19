@@ -1609,3 +1609,173 @@ def test_c4_rejection_archive(model, monkeypatch):
                     deepcopy(model), monkeypatch, strategy, populated, **options
                 )
         _t03_check_archive(deepcopy(model), monkeypatch, 'unknown', populated)
+
+
+def _t03_projection_sites(model):
+    attentions = [
+        (path, module)
+        for path, module in model.backbone.named_modules()
+        if {'q_proj', 'v_proj'} <= set(module._modules)
+    ]
+    assert len(attentions) == model.backbone.config.num_hidden_layers
+    return [
+        (path, attention, name, getattr(attention, name))
+        for path, attention in attentions
+        for name in ('q_proj', 'v_proj')
+    ]
+
+
+def _t03_verify_projection_sites(model, backbone, sites, rank, alpha):
+    mounted = []
+    parameters = []
+    assert any(module is backbone for module in model.backbone.modules())
+    for path, attention, name, base in sites:
+        assert backbone.get_submodule(path) is attention, (path, name)
+        layer = getattr(attention, name)
+        assert attention._modules[name] is layer, (path, name)
+        assert isinstance(layer, LoraLayer), (path, name)
+        assert layer.get_base_layer() is base, (path, name)
+        assert len(layer.lora_A) == 1
+        assert set(layer.lora_A) == set(layer.lora_B)
+        adapter = next(iter(layer.lora_A))
+        assert layer.r[adapter] == rank
+        assert layer.lora_alpha[adapter] == alpha
+        a = layer.lora_A[adapter].weight
+        b = layer.lora_B[adapter].weight
+        assert isinstance(a, torch.nn.Parameter)
+        assert isinstance(b, torch.nn.Parameter)
+        assert a.shape == (rank, base.in_features)
+        assert b.shape == (base.out_features, rank)
+        assert a.requires_grad and b.requires_grad
+        mounted.append(layer)
+        parameters.extend((a, b))
+    assert len({id(layer) for layer in mounted}) == len(sites)
+    assert {id(m) for m in model.modules() if isinstance(m, LoraLayer)} == {
+        id(layer) for layer in mounted
+    }
+    assert len({id(p) for p in parameters}) == 2 * len(sites)
+    return tuple(mounted), tuple(parameters)
+
+
+def _t03_site_cases():
+    for head_lr, backbone_lr in LEARNING_RATES:
+        for option in _T03_VALID_OPTIONS:
+            yield head_lr, backbone_lr, option.values[0]
+    yield HEAD_LR, 0.00000001, {'rank': 1}
+    yield HEAD_LR, 0.000999, {'alpha': 1}
+    yield 0.000002, 0.000001, {'rank': 1, 'alpha': 1}
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
+def test_c3_lora_original_attention_projection_identity(model, training):
+    """驗收標準 3：逐層核對原注意力投影的實際掛載位置、模式、參數與梯度。"""
+    cases = list(_t03_site_cases())
+    for option in _T03_OPEN_INTERVAL_CASES:
+        initial, backbone_lr, options = option.values
+        if initial is training:
+            cases.append((HEAD_LR, backbone_lr, options))
+    for head_lr, backbone_lr, options in cases:
+        case = deepcopy(model)
+        case.train(training)
+        backbone = case.backbone
+        sites = _t03_projection_sites(case)
+        assert len({id(base) for _, _, _, base in sites}) == len(sites)
+        original = tuple(backbone.parameters())
+        head = tuple(case.head.parameters())
+        rank = options.get('rank', 8)
+        alpha = options.get('alpha', 16)
+        optimizer = configure_strategy(
+            case, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options
+        )
+        assert all(m.training is training for m in case.modules())
+        layers, adapters = _t03_verify_projection_sites(
+            case, backbone, sites, rank, alpha
+        )
+        expected = {id(p): head_lr for p in (*head, *adapters)}
+        assert head and len(expected) == len(head) + len(adapters)
+        assert {id(p) for p in case.head.parameters()} == {id(p) for p in head}
+        assert all(not p.requires_grad for p in original)
+        _assert_trainable(case, expected)
+        _assert_optimizer(optimizer, expected)
+        for mode in (not training, training):
+            case.train(mode)
+            assert all(m.training is mode for m in case.modules())
+            current_layers, current_adapters = _t03_verify_projection_sites(
+                case, backbone, sites, rank, alpha
+            )
+            assert tuple(map(id, current_layers)) == tuple(map(id, layers))
+            assert tuple(map(id, current_adapters)) == tuple(map(id, adapters))
+            assert all(not p.requires_grad for p in original)
+            _assert_trainable(case, expected)
+            _assert_optimizer(optimizer, expected)
+            _backward(case)
+            _assert_gradients(head)
+            _assert_gradients(adapters)
+            assert all(p.grad is None for p in original)
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+def test_c3_missing_targets_complete_archive(model, monkeypatch, populated):
+    """驗收標準 3：單層及多層缺少任一或兩個投影時，完整保留模型與設定。"""
+    for index in range(model.backbone.config.num_hidden_layers):
+        for missing in (('q_proj',), ('v_proj',), ('q_proj', 'v_proj')):
+            for training in (True, False):
+                for options in ({}, {'rank': 2, 'alpha': 4}):
+                    case = deepcopy(model)
+                    case.train(training)
+                    sites = _t03_projection_sites(case)
+                    attention = sites[2 * index][1]
+                    for name in missing:
+                        delattr(attention, name)
+                    assert all(name not in attention._modules for name in missing)
+                    _t03_check_archive(
+                        case, monkeypatch, 'lora', populated, **options
+                    )
+
+
+def _t03_invalid_archive_options():
+    for head_lr, backbone_lr in (
+        (HEAD_LR, 0.0),
+        (HEAD_LR, HEAD_LR),
+        (HEAD_LR, 0.002),
+        (HEAD_LR, -0.000001),
+        (0.0, BACKBONE_LR),
+        (-0.000001, BACKBONE_LR),
+        (HEAD_LR, 0.001001),
+        (0.002, 0.002),
+    ):
+        for options in ({}, {'rank': 8, 'alpha': 16}, {'rank': 2, 'alpha': 4}):
+            yield {'head_lr': head_lr, 'backbone_lr': backbone_lr, **options}
+    for key, other, defaults in (
+        ('rank', 'alpha', (16, 4)),
+        ('alpha', 'rank', (8, 2)),
+    ):
+        for value in (0, -1, 1.5):
+            yield {key: value}
+            for valid in defaults:
+                yield {key: value, other: valid}
+    yield {'backbone_lr': 0.002, 'rank': 0, 'alpha': -1}
+
+
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+def test_c4_invalid_options_complete_archive(model, monkeypatch, strategy, populated):
+    """驗收標準 4：非法學習率、低秩設定及多項非法組合均保留完整模型與設定。"""
+    for training in (True, False):
+        for options in _t03_invalid_archive_options():
+            case = deepcopy(model)
+            case.train(training)
+            _t03_check_archive(case, monkeypatch, strategy, populated, **options)
+
+
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+def test_c4_unknown_names_complete_archive(model, monkeypatch, populated):
+    """驗收標準 4：未知策略及空字串在各種合法設定下均不得增刪模型屬性或修改設定。"""
+    for strategy in ('unknown', 'partial', ''):
+        for training in (True, False):
+            for options in ({}, {'rank': 8, 'alpha': 16}, {'rank': 2, 'alpha': 4}):
+                case = deepcopy(model)
+                case.train(training)
+                _t03_check_archive(case, monkeypatch, strategy, populated, **options)
