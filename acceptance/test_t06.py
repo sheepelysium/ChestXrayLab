@@ -282,8 +282,9 @@ def test_c3_unknown_requested_view():
 @pytest.mark.parametrize(('trained', 'requested'), [('PA', 'AP'), ('AP', 'PA')])
 def test_c3_requested_view_absent_from_train(trained, requested):
     """驗收標準 3：查詢訓練集未出現的合法拍攝方式時拋出 ValueError。"""
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         view_baseline([trained], [[1, 0]], [requested])
+    assert 'empty train_targets' not in str(error.value)
 
 
 def test_c3_unknown_training_view():
@@ -1311,8 +1312,9 @@ def test_c3_multiple_training_rows_do_not_supply_absent_view(trained, absent, qu
     train_views = [trained, trained]
     labels = [[1, 0], [0, 1]]
     views = {'absent': [absent], 'first': [absent, trained], 'last': [trained, absent]}
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError) as error:
         view_baseline(train_views, labels, views[query])
+    assert 'empty train_targets' not in str(error.value)
     actual = view_baseline(train_views, labels, [trained])
     assert isinstance(actual, np.ndarray)
     assert actual.shape == (1, 2)
@@ -1344,3 +1346,65 @@ def test_c4_one_real_draw_with_disjoint_patients(monkeypatch):
     _assert_estimate(result['difference'], 1)
     _assert_count(result['valid'], 1)
     _assert_interval(result['interval'], [1, 1])
+
+
+@pytest.mark.parametrize(
+    ('drain', 'present', 'absent'),
+    [(1, 'tube', 'no_tube'), (0, 'no_tube', 'tube')],
+)
+def test_c1_patient_ids_remain_distinct_by_exact_string(monkeypatch, drain, present, absent):
+    """驗收標準 1：病人數和重抽皆按字串原值，大小寫與兩端空白有別。"""
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    ids = ['A', 'a', ' A', 'A ', 'A']
+    result = tube_recall([0.9] * 5, [drain] * 5, ids.copy(), threshold=0.5, draws=2)
+    _assert_t06_patient_draws(monitor, consumed, ids, [[0, 4, 3, 2, 1], [1, 3, 0, 4, 2]])
+    _assert_group(
+        result[present], images=5, patients=4, tp=5, fn=0,
+        recall=1, interval=[1, 1], valid=2,
+    )
+    _assert_group(
+        result[absent], images=0, patients=0, tp=0, fn=0,
+        recall=None, interval=[None, None], valid=0,
+    )
+    _assert_count(result['unannotated'], 0)
+    _assert_count(result['valid'], 0)
+    _assert_estimate(result['difference'], None)
+    _assert_interval(result['interval'], [None, None])
+    assert '無陰性' in result['auroc_reason']
+
+
+def test_c1_shared_exact_ids_counted_separately_per_group(monkeypatch):
+    """驗收標準 1：兩組病人皆保留原字串，跨組重抽同一病人時保留兩張影像。"""
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    ids = ['A', 'a', ' A', 'A '] * 2
+    result = tube_recall(
+        [0.9] * 4 + [0.1] * 4, [1] * 4 + [0] * 4, ids.copy(), threshold=0.5, draws=2,
+    )
+    _assert_t06_patient_draws(
+        monitor, consumed, ids, [[0, 4, 3, 7, 2, 6, 1, 5], [1, 5, 3, 7, 0, 4, 2, 6]],
+    )
+    _assert_group(
+        result['tube'], images=4, patients=4, tp=4, fn=0,
+        recall=1, interval=[1, 1], valid=2,
+    )
+    _assert_group(
+        result['no_tube'], images=4, patients=4, tp=0, fn=4,
+        recall=0, interval=[0, 0], valid=2,
+    )
+    _assert_count(result['unannotated'], 0)
+    _assert_count(result['valid'], 2)
+    _assert_estimate(result['difference'], 1)
+    _assert_interval(result['interval'], [1, 1])
+    assert '無陰性' in result['auroc_reason']
+
+
+@pytest.mark.parametrize('score', [1.01, -0.01, np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize('index', [0, 1])
+def test_c2_all_unannotated_invalid_probability_never_sampled(monkeypatch, score, index):
+    """驗收標準 2：全未標註仍先檢查每列機率，非法時不進行重抽。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    scores = [0.8, 0.8]
+    scores[index] = score
+    with pytest.raises(ValueError):
+        tube_recall(scores, [None, None], ['Z', 'A'], threshold=0.7, draws=1)
+    monitor.assert_not_called()
