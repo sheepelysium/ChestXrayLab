@@ -53,6 +53,18 @@ def test_c1_patient_order_and_reproducibility():
         _check_samples(patient_samples(ids, draws=2), expected)
 
 
+@pytest.mark.parametrize(
+    'ids, draws, expected',
+    [
+        (['A'], 1, [[0]]),
+        (['A', 'A', 'A'], 2, [[0, 1, 2], [0, 1, 2]]),
+    ],
+)
+def test_c1_single_patient_samples(ids, draws, expected):
+    """驗收標準 1：只有一位病人時，每輪依原始順序抽出全部影像。"""
+    _check_samples(patient_samples(ids, draws=draws), expected)
+
+
 def test_c1_default_draws():
     """驗收標準 1：預設抽樣 2,000 次且重複呼叫結果一致。"""
     ids = ['A', 'B', 'A', 'C']
@@ -119,6 +131,25 @@ def test_c2_default_interval_draws():
     _check_result(result, record, record, [record], [record])
 
 
+def test_c2_default_interval_draws_with_invalid_resamples():
+    """驗收標準 2：預設 2,000 輪中只計入同時抽到正負標籤的有效輪次。"""
+    targets = np.array([[0], [1]])
+    scores = np.array([[0.1], [0.9]])
+    result = intervals(targets, scores, ['A', 'B'])
+    # 獨立核算種子 42 的前 2,000 輪，AB 或 BA 共出現 998 次。
+    record = (1.0, 1.0, 1.0, 998, 2000)
+    _check_result(result, record, record, [record], [record])
+
+
+def test_c2_single_patient_intervals():
+    """驗收標準 2：單一病人具有正負影像時，四項指標均可計算。"""
+    targets = np.array([[0], [1]])
+    scores = np.array([[0.1], [0.9]])
+    result = intervals(targets, scores, ['A', 'A'], draws=1)
+    record = (1.0, 1.0, 1.0, 1, 1)
+    _check_result(result, record, record, [record], [record])
+
+
 @pytest.mark.parametrize('draws, first_valid', [(3, 3), (5, 4)])
 def test_c3_patient_draws_and_column_validity(draws, first_valid):
     """驗收標準 3：單一標籤只使該欄及 macro 當輪無效，不補抽。"""
@@ -147,6 +178,16 @@ def test_c3_zero_valid_draws():
     invalid = (1.0, None, None, 0, 1)
     valid = (1.0, 1.0, 1.0, 1, 1)
     _check_result(result, invalid, invalid, [invalid, valid], [invalid, valid])
+
+
+def test_c3_paired_zero_valid_draws():
+    """驗收標準 3：配對零有效輪仍保留全資料差值點估計，上下界均為 None。"""
+    ids = ['A', 'B', 'C', 'D', 'E']
+    targets = np.array([[0], [1], [0], [0], [0]])
+    scores = np.array([[0.1], [0.9], [0.2], [0.3], [0.4]])
+    result = intervals(targets, scores, ids, reference=scores.copy(), draws=1)
+    record = (0.0, None, None, 0, 1)
+    _check_result(result, record, record, [record], [record])
 
 
 def test_c3_all_positive_resample_is_invalid():
@@ -233,6 +274,22 @@ def test_c4_paired_variable_difference_percentiles():
     _check_result(result, roc, ap, [roc], [ap])
 
 
+def test_c4_paired_multicolumn_differences_and_validity():
+    """驗收標準 4：配對差值依欄序計算，macro 等權平均並保留各自有效輪數。"""
+    ids = ['A', 'A', 'B', 'B']
+    targets = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+    scores = targets.astype(float)
+    reference = np.array([[1.0, 0.0], [1.0, 1.0], [0.0, 0.0], [0.0, 1.0]])
+    result = intervals(targets, scores, ids, reference=reference, draws=5)
+    _check_result(
+        result,
+        (0.5, 0.5, 0.5, 4, 5),
+        (0.25, 0.25, 0.25, 4, 5),
+        [(1.0, 1.0, 1.0, 4, 5), (0.0, 0.0, 0.0, 5, 5)],
+        [(0.5, 0.5, 0.5, 4, 5), (0.0, 0.0, 0.0, 5, 5)],
+    )
+
+
 def test_c4_unpaired_linear_percentiles():
     """驗收標準 4：單版點估取全資料，八輪區間使用線性內插百分位。"""
     ids = ['A', 'A', 'B', 'B']
@@ -309,6 +366,15 @@ def test_c6_reject_invalid_patient_ids(ids):
     rows = 4 if isinstance(ids[0], list) else 2
     targets = np.array([[0], [1], [0], [1]])[:rows]
     scores = np.array([[0.1], [0.9], [0.2], [0.8]])[:rows]
+    with pytest.raises((TypeError, ValueError)):
+        intervals(targets, scores, ids, draws=2)
+
+
+def test_c6_reject_two_dimensional_patient_ids_with_matching_length():
+    """驗收標準 6：二維病人序列即使外層長度及元素總數均符合影像列數仍須拒絕。"""
+    targets = np.array([[0], [1]])
+    scores = np.array([[0.1], [0.9]])
+    ids = [['A'], ['B']]
     with pytest.raises((TypeError, ValueError)):
         intervals(targets, scores, ids, draws=2)
 
