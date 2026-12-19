@@ -51,6 +51,54 @@ def test_c1_unequal_prevalence_and_macro_average():
     assert result["macro_auprc"] == pytest.approx(59 / 72)
 
 
+def test_c1_macro_auroc_averages_distinct_class_metrics():
+    """驗收標準 1：逐欄 AUROC 為 1.0 與 0.5 時，macro AUROC 為 0.75。"""
+    targets = np.array([[1, 0], [1, 0], [0, 1], [0, 0], [0, 0]])
+    scores = np.array([[0.9, 0.8], [0.8, 0.9], [0.3, 0.6], [0.2, 0.4], [0.1, 0.2]])
+
+    result = summarize(targets, scores)
+
+    assert isinstance(result, dict)
+    assert set(result) == {
+        "auroc",
+        "auprc",
+        "prevalence",
+        "macro_auroc",
+        "macro_auprc",
+    }
+    _assert_float_list(result["auroc"], [1.0, 0.5])
+    _assert_float_list(result["auprc"], [1.0, 1 / 3])
+    _assert_float_list(result["prevalence"], [0.4, 0.2])
+    assert isinstance(result["macro_auroc"], float)
+    assert isinstance(result["macro_auprc"], float)
+    assert result["macro_auroc"] == pytest.approx(0.75)
+    assert result["macro_auprc"] == pytest.approx(2 / 3)
+
+
+def test_c1_independent_multilabel_targets_and_scores():
+    """驗收標準 1：多標籤資料依各欄對應的標籤與分數獨立計算指標。"""
+    targets = np.array([[1, 1], [1, 0], [0, 1], [0, 0]])
+    scores = np.array([[0.9, 0.4], [0.8, 0.3], [0.2, 0.9], [0.1, 0.1]])
+
+    result = summarize(targets, scores)
+
+    assert isinstance(result, dict)
+    assert set(result) == {
+        "auroc",
+        "auprc",
+        "prevalence",
+        "macro_auroc",
+        "macro_auprc",
+    }
+    _assert_float_list(result["auroc"], [1.0, 1.0])
+    _assert_float_list(result["auprc"], [1.0, 1.0])
+    _assert_float_list(result["prevalence"], [0.5, 0.5])
+    assert isinstance(result["macro_auroc"], float)
+    assert isinstance(result["macro_auprc"], float)
+    assert result["macro_auroc"] == pytest.approx(1.0)
+    assert result["macro_auprc"] == pytest.approx(1.0)
+
+
 def test_c2_highest_eligible_threshold_with_ties():
     """驗收標準 2：逐欄取敏感度至少 0.80 的最高觀察閾值，保留同分。"""
     targets = np.array([[1, 1]] * 5 + [[0, 0]] * 2)
@@ -89,6 +137,48 @@ def test_c2_sensitivity_must_reach_target():
     _assert_float_list(result["specificity"], [0.5])
 
 
+def test_c2_four_positives_exclude_sensitivity_of_three_quarters():
+    """驗收標準 2：四個陽性只命中三個時敏感度為 0.75，未達 0.80。"""
+    targets = np.array([[1], [1], [1], [1], [0], [0]])
+    scores = np.array([[0.9], [0.8], [0.7], [0.6], [0.65], [0.1]])
+
+    result = validation_thresholds(targets, scores)
+
+    assert isinstance(result, dict)
+    assert set(result) == {"threshold", "sensitivity", "specificity"}
+    _assert_float_list(result["threshold"], [0.6])
+    _assert_float_list(result["sensitivity"], [1.0])
+    _assert_float_list(result["specificity"], [0.5])
+
+
+def test_c2_independent_target_columns():
+    """驗收標準 2：陽性位置及數量不同時，逐欄選取閾值並計算兩項比率。"""
+    targets = np.array([[1, 0], [1, 1], [0, 1], [0, 1], [0, 0]])
+    scores = np.array([[0.9, 0.7], [0.8, 0.9], [0.4, 0.8], [0.3, 0.6], [0.1, 0.2]])
+
+    result = validation_thresholds(targets, scores)
+
+    assert isinstance(result, dict)
+    assert set(result) == {"threshold", "sensitivity", "specificity"}
+    _assert_float_list(result["threshold"], [0.8, 0.6])
+    _assert_float_list(result["sensitivity"], [1.0, 1.0])
+    _assert_float_list(result["specificity"], [1.0, 0.5])
+
+
+def test_c2_accept_probability_endpoints():
+    """驗收標準 2：合法分數 0 與 1 均可作為觀察閾值，等於閾值時判陽。"""
+    targets = np.array([[1, 1], [0, 0]])
+    scores = np.array([[0.0, 1.0], [1.0, 0.0]])
+
+    result = validation_thresholds(targets, scores)
+
+    assert isinstance(result, dict)
+    assert set(result) == {"threshold", "sensitivity", "specificity"}
+    _assert_float_list(result["threshold"], [0.0, 1.0])
+    _assert_float_list(result["sensitivity"], [1.0, 1.0])
+    _assert_float_list(result["specificity"], [0.0, 1.0])
+
+
 @pytest.mark.parametrize("evaluate", [summarize, validation_thresholds])
 @pytest.mark.parametrize(
     ("targets", "scores"),
@@ -109,6 +199,11 @@ def test_c2_sensitivity_must_reach_target():
             id="one-dimensional",
         ),
         pytest.param(
+            np.array([[[1, 0]], [[0, 1]]]),
+            np.array([[[0.9, 0.2]], [[0.3, 0.8]]]),
+            id="three-dimensional",
+        ),
+        pytest.param(
             np.empty((0, 2)),
             np.empty((0, 2)),
             id="empty-rows",
@@ -121,7 +216,7 @@ def test_c2_sensitivity_must_reach_target():
     ],
 )
 def test_c3_reject_invalid_shapes(evaluate, targets, scores):
-    """驗收標準 3：兩個函式都拒絕形狀不符、一維及空矩陣。"""
+    """驗收標準 3：兩個函式都拒絕形狀不符、非二維及空矩陣。"""
     with pytest.raises(ValueError):
         evaluate(targets, scores)
 
