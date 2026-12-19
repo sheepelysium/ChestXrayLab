@@ -3,33 +3,33 @@
   "verdict": "fail",
   "criteria": [
     {
-      "criterion": "1. 呈現正式設定、參數、樣本數與最佳驗證結果，同分採首次最高分。",
+      "criterion": "1. 正確呈現正式設定、參數、影像數與首次最高分紀錄。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py",
       "exit_code": 0,
-      "output_summary": "7 項 C1 測試通過，涵蓋最佳分數、同分、原始精度、非連續輪次及動態欄位。"
+      "output_summary": "鎖定測試 168 項全數通過。C1 的最高分、同分、不同模型參數、精度與非連續輪次案例均通過。"
     },
     {
-      "criterion": "2. 逐輪呈現完整指標、正確單位與相對曲線連結，支援單輪報告。",
+      "criterion": "2. 依固定模板呈現逐輪指標與相對曲線連結，支援單輪報告。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py",
       "exit_code": 0,
-      "output_summary": "6 項 test_c2_epoch_metrics_and_relative_curve 參數化案例通過，涵蓋正式及巢狀目錄的單輪、雙輪與三輪報告。"
+      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的 formal、nested 各三種輪數共六項通過，數值、單位、順序與相對路徑符合要求。"
     },
     {
-      "criterion": "3. 拒絕不合格輸入，準確說明原因、完整解碼 PNG 並保留舊報告。",
+      "criterion": "3. 拒絕不合法輸入，正確說明實際錯誤欄位並保留舊報告。",
       "status": "fail",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py\n.venv/Scripts/python.exe -m pytest -p no:cacheprovider -v tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "154 項 C3 測試全部通過，但鎖定測試存在反事實檢查缺口。acceptance/test_t01.py::test_c3_missing_required_field[history.0.val_macro_auroc]（第 621、630–637、648–655 行）允許錯誤訊息「缺少必要欄位 best_val_macro_auroc」通過，因欄位正規表示式可匹配其子字串。acceptance/test_t01.py::test_c3_png_required[truncated-pixels]（第 1011–1023 行）只提供截斷 PNG，無法排除僅執行 verify() 而未載入像素的實作。目前正式程式有實際呼叫 image.load()。"
+      "output_summary": "鎖定測試 168 項及獨立回歸 2 項均通過。獨立回歸已補足缺少逐輪 AUROC 與 PNG 像素解碼的證據，但非有限逐輪 AUROC 的錯誤欄位仍可能被誤判，未完整驗證單一違規只指出實際欄位的要求。"
     },
     {
-      "criterion": "4. 嚴格符合固定 Markdown 模板，標記非醫療用途且不列 test 成績或臨床推論。",
+      "criterion": "4. 嚴格符合固定模板，標記非醫療用途且不列 test 成績或臨床推論。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py",
       "exit_code": 0,
-      "output_summary": "test_c4_nonmedical_validation_only 通過，成功案例亦經 _assert_fixed_report 核對固定模板與額外欄位排除。"
+      "output_summary": "test_c4_nonmedical_validation_only 通過。成功案例亦經完整模板比對，未轉錄額外測試成績或臨床內容。"
     }
   ],
-  "summary": "規格問題：tickets/T01.md 第 15、42–43 行要求準確指出違規欄位並實際載入 PNG 像素，但 acceptance/test_t01.py 第 621、630–637、648–655 行的欄位比對會接受錯誤的最佳分數欄位名稱，第 1011–1023 行的 PNG 案例也無法辨識移除像素載入的錯誤。應以票券原意為準，建議增加欄位名稱邊界及結構與 CRC 完整但像素資料無法解碼的 PNG 案例。鎖定版本與機械驗收紀錄一致，實際執行 168 項全部通過。首次執行因 Python 3.12 混用 3.11 標準函式庫失敗，僅在重試程序清除 PYTHONHOME、PYTHONPATH 後成功。未發現實作作弊、異常資料存取或受保護流程變更，acceptance_modified 與 watch_changed 均為空。未修改專案檔案、啟動訓練或評估官方 test。"
+  "summary": "規格問題：tickets/T01.md:15、42–43 要求單一違規只說明實際錯誤欄位，但 acceptance/test_t01.py:621、630–637、658–670 的欄位正規表示式缺少識別碼邊界。以 acceptance/test_t01.py::test_c3_nonfinite_numbers[nan-history.0.val_macro_auroc]、[inf-history.0.val_macro_auroc]、[-inf-history.0.val_macro_auroc] 為例，若逐輪分數非有限時錯誤回報「best_val_macro_auroc 必須為有限數字」，斷言仍會通過，第 1、2 索引亦有相同缺口。tests/test_probe_report_regression.py:41–48 僅補強缺欄位情境，未涵蓋非有限值。應以票券的精確欄位要求為準，建議在獨立回歸增加逐輪 NaN、正負無窮大的欄位邊界及排除最佳分數欄位斷言，維持既有驗收鎖。實作目前正確傳遞欄位名稱，未發現作弊、異常資料存取或受保護流程變更。清除本次程序衝突的 PYTHONHOME、PYTHONPATH 後，使用現有 Python 3.12.11 虛擬環境完成合成驗收，兩組共 170 項通過。未修改專案檔案、啟動訓練或評估官方 test。"
 }

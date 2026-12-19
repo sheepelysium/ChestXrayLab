@@ -17,9 +17,9 @@
   "acceptance_other_tickets_changed": [],
   "watch_changed": [],
   "hidden": null,
-  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmplj3eylmk\\junit.xml acceptance/test_t01.py",
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmphapxt_17\\junit.xml acceptance/test_t01.py",
   "exit_code": 0,
-  "output_tail": "........................................................................ [ 42%]\n........................................................................ [ 85%]\n........................                                                 [100%]\n168 passed in 0.88s\n",
+  "output_tail": "........................................................................ [ 42%]\n........................................................................ [ 85%]\n........................                                                 [100%]\n168 passed in 0.78s\n",
   "implementer": "codex",
-  "checked_at": "2026-12-19T20:57:48+00:00"
+  "checked_at": "2026-12-19T21:00:48+00:00"
 }
