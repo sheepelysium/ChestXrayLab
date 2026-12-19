@@ -1,0 +1,49 @@
+{
+  "ticket": "T05",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 病人分群抽樣順序、可重現性、預設 2,000 次及非法輸入檢查。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t05.py",
+      "exit_code": 0,
+      "output_summary": "test_c1_* 共 11 例通過。前兩輪索引符合預期，2,000 輪固定摘要一致，空序列及零次抽樣正確拋出 ValueError。"
+    },
+    {
+      "criterion": "2. 完美分數的逐類及 macro 指標均為 1，相同 reference 的配對差均為 0。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t05.py",
+      "exit_code": 0,
+      "output_summary": "test_c2_* 共 5 例通過。test_c2_perfect_scores_and_identical_reference[False-1.0] 與 [True-0.0] 的點估計、上下界及有效輪數均符合標準。"
+    },
+    {
+      "criterion": "3. 按病人重抽，單一標籤僅使該欄及 macro 當輪無效，不補抽。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t05.py",
+      "exit_code": 0,
+      "output_summary": "test_c3_* 共 19 例通過。test_c3_patient_draws_and_column_validity[3-3] 與 [5-4] 符合預期。另驗證零有效輪回傳 None、逐欄有效性、等權 macro 及逐輪平均後取百分位。"
+    },
+    {
+      "criterion": "4. 配對共用抽樣索引，相同版本差值區間為零，單版使用線性內插百分位。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t05.py",
+      "exit_code": 0,
+      "output_summary": "test_c4_* 共 7 例通過。test_c4_paired_identical_variable_scores 驗證兩項差值區間皆為 [0,0]。test_c4_unpaired_linear_percentiles 驗證 AUROC 點估計 0.75、區間 [0,0.95625]。不同版本及交錯病人案例亦通過。"
+    },
+    {
+      "criterion": "5. 配對差值方向為 scores 減 reference，五輪中四輪有效，AUROC 差為 1、AUPRC 差為 0.5。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t05.py",
+      "exit_code": 0,
+      "output_summary": "test_c5_paired_difference_direction_and_validity[False-1.0-0.5] 與 [True--1.0--0.5] 均通過。點估計與上下界一致，交換版本後差值正確反號。"
+    },
+    {
+      "criterion": "6. 影像與病人長度不符、reference 形狀不同、零次抽樣及全資料單一標籤欄均拋出 ValueError。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t05.py",
+      "exit_code": 0,
+      "output_summary": "test_c6_* 共 107 例通過。test_c6_invalid_interval_inputs 全部 9 個參數化案例符合預期，另涵蓋矩陣維度、非二元標籤、非法機率及不同位置的常數欄。"
+    }
+  ],
+  "summary": "T05 六條驗收標準全部通過。機械驗收為 pass，獨立執行鎖定測試 151 例全部通過，exit code 0，詳細輸出為 151 passed in 5.98s。已核對 accept/T05 對應 commit 3d134ad9614175dc694c0656c69eec12fb955ad0，工作區測試與鎖定版一致。規格、驗收標準及測試未發現矛盾。實作正確使用固定種子、病人整群重抽、共用配對索引及有效輪次百分位。git diff HEAD 僅涉及 src/chestxraylab/bootstrap.py 與 tickets/T05.md 的理解及假設欄位。acceptance_modified 和 watch_changed 均為空，未發現測試環境偵測、硬編碼答案、替代受驗行為或修改受保護流程。此次使用 Python 3.12.11 執行合成測試，正式實驗仍須依專案規格使用 Python 3.11。未修改檔案、啟動訓練或評估官方 test。"
+}
