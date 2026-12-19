@@ -1,3 +1,4 @@
+from contextlib import contextmanager as _t03_contextmanager
 from copy import deepcopy
 
 import pytest
@@ -430,7 +431,7 @@ def test_c4_invalid_arguments_leave_model_unchanged(
         events = _monitor_changes(model, monitor)
         initial_behavior = _t03_behavior_snapshot(model)
         _t03_watch_temporary_behavior(model, monitor, events)
-        with pytest.raises(ValueError):
+        with _t03_no_writes(model, events), pytest.raises(ValueError):
             configure_strategy(
                 model,
                 strategy,
@@ -662,7 +663,7 @@ def _t03_assert_rejected_without_changes(model, monkeypatch, strategy, **options
         watch_registration('register_forward_hook')
         watch_registration('register_forward_pre_hook')
         _t03_watch_temporary_behavior(model, monitor, events)
-        with pytest.raises(ValueError):
+        with _t03_no_writes(model, events), pytest.raises(ValueError):
             configure_strategy(model, strategy, **options)
 
     assert events == []
@@ -2249,7 +2250,7 @@ def _t03_assert_registry_rejection(model, strategy, populated, options):
     with pytest.MonkeyPatch.context() as monitor:
         writes = _monitor_changes(model, monitor)
         _t03_watch_temporary_behavior(model, monitor, writes)
-        with pytest.raises(ValueError):
+        with _t03_no_writes(model, writes), pytest.raises(ValueError):
             configure_strategy(model, strategy, **kwargs)
         assert not writes, (strategy, kwargs, writes)
     assert not events, (strategy, kwargs, events)
@@ -2576,7 +2577,7 @@ def _t03_state_before(model):
     head_weights = _t03_original_weight_snapshot(head)
     assert backbone_weights and head_weights
     return (
-        model.training,
+        model.training, head.training,
         backbone,
         head,
         backbone_weights,
@@ -2589,7 +2590,7 @@ def _t03_immediate_contract(
     saved_state, optimizer, model, strategy, *, head_lr, backbone_lr, rank=8, alpha=16
 ):
     """在任何模式切換或前向運算之前驗證策略設定結果。"""
-    training, backbone, head, original_backbone, original_head, sites = saved_state
+    training, head_training, backbone, head, original_backbone, original_head, sites = saved_state
     assert strategy in {'linear_probe', 'full', 'lora'}
     assert model.head is head
     adapters = ()
@@ -2618,6 +2619,9 @@ def _t03_immediate_contract(
 
     if strategy == 'linear_probe':
         assert model.training is training
+        assert model.head.training is head_training
+        # 模型和分類頭初始模式可能不同，以下逐層檢查使用分類頭自己的原始模式。
+        training = head_training
         assert all(module.training is training for module in model.head.modules())
         assert all(module.training is False for module in model.backbone.modules())
     else:
@@ -2737,3 +2741,173 @@ def _t03_watch_temporary_behavior(model, monitor, events):
         return previous_remove(handle)
 
     monitor.setattr(RemovableHandle, 'remove', record_remove)
+
+
+@pytest.mark.parametrize(
+    ('model_training', 'head_training'),
+    [(True, False), (False, True)],
+    ids=['train-model-eval-head', 'eval-model-train-head'],
+)
+def test_c1_linear_probe_preserves_independent_head_mode(
+    model, model_training, head_training
+):
+    """驗收標準 1：分別保留模型與分類頭的初始模式，訓練時骨幹仍凍結。"""
+    model.train(model_training)
+    model.head.train(head_training)
+    saved_state = _t03_state_before(model)
+    options = {'head_lr': HEAD_LR, 'backbone_lr': BACKBONE_LR}
+    optimizer = configure_strategy(model, 'linear_probe', **options)
+    _t03_immediate_contract(
+        saved_state, optimizer, model, 'linear_probe', **options
+    )
+    assert model.training is model_training
+    assert model.head.training is head_training
+    assert all(m.training is False for m in model.backbone.modules())
+    expected = {id(p): HEAD_LR for p in model.head.parameters()}
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+
+    model.train()
+    assert model.training is True
+    assert all(m.training is True for m in model.head.modules())
+    assert all(m.training is False for m in model.backbone.modules())
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+
+
+@_t03_contextmanager
+def _t03_no_writes(model, events):
+    """在拒絕期間記錄屬性字典、巢狀容器與共享張量儲存空間的寫入。"""
+    from torch.utils._python_dispatch import TorchDispatchMode
+
+    owners = {}
+    tensors = {}
+    storage_names = {}
+    storage_refs = []
+    originals = []
+    observed_containers = {}
+    container_names = {}
+
+    def remember_owner(owner, path):
+        owners.setdefault(id(owner), (owner, path))
+
+    for path, module in model.named_modules():
+        remember_owner(module, path or 'model')
+        config = vars(module).get('config')
+        if config is not None and hasattr(config, '__dict__'):
+            remember_owner(config, f'{path}.config')
+    remember_owner(model.backbone.config, 'backbone.config')
+
+    for path, tensor in (*model.named_parameters(), *model.named_buffers()):
+        remember_owner(tensor, path)
+        tensors.setdefault(id(tensor), (tensor, path))
+        if tensor.is_leaf or tensor.retains_grad:
+            grad = tensor.grad
+            if grad is not None:
+                tensors.setdefault(id(grad), (grad, f'{path}.grad'))
+
+    for tensor, path in tensors.values():
+        storage = tensor.untyped_storage()
+        storage_refs.append(storage)
+        storage_names.setdefault(storage._cdata, path)
+
+    def observe_operation(base, operation):
+        original = getattr(base, operation)
+
+        def record(container, *args, **kwargs):
+            name = container_names.get(id(container))
+            if name is not None:
+                events.append((name, operation))
+            return original(container, *args, **kwargs)
+
+        return record
+
+    dict_operations = (
+        '__init__', '__setitem__', '__delitem__', '__ior__',
+        'clear', 'pop', 'popitem', 'setdefault', 'update',
+    )
+    list_operations = (
+        '__init__', '__setitem__', '__delitem__', '__iadd__', '__imul__',
+        'append', 'clear', 'extend', 'insert', 'pop', 'remove',
+        'reverse', 'sort',
+    )
+    observed_dict = type(
+        '_T03TemporaryAttributeDict',
+        (dict,),
+        {name: observe_operation(dict, name) for name in dict_operations},
+    )
+    observed_list = type(
+        '_T03TemporaryNestedList',
+        (list,),
+        {name: observe_operation(list, name) for name in list_operations},
+    )
+
+    def wrap_nested(value, path):
+        if not isinstance(value, (dict, list)):
+            return value
+        identity = id(value)
+        if identity in observed_containers:
+            return observed_containers[identity]
+        if isinstance(value, dict):
+            wrapped = observed_dict()
+            observed_containers[identity] = wrapped
+            for key, item in value.items():
+                dict.__setitem__(wrapped, key, wrap_nested(item, f'{path}[{key!r}]'))
+        else:
+            wrapped = observed_list()
+            observed_containers[identity] = wrapped
+            for index, item in enumerate(value):
+                list.append(wrapped, wrap_nested(item, f'{path}[{index}]'))
+        container_names[id(wrapped)] = path
+        return wrapped
+
+    def tensor_arguments(value):
+        if isinstance(value, torch.Tensor):
+            yield value
+        elif isinstance(value, dict):
+            for item in value.values():
+                yield from tensor_arguments(item)
+        elif isinstance(value, (tuple, list)):
+            for item in value:
+                yield from tensor_arguments(item)
+
+    class StorageWriteMonitor(TorchDispatchMode):
+        def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+            kwargs = {} if kwargs is None else kwargs
+            for index, argument in enumerate(func._schema.arguments):
+                alias = argument.alias_info
+                if alias is None or not alias.is_write:
+                    continue
+                if index < len(args):
+                    value = args[index]
+                elif argument.name in kwargs:
+                    value = kwargs[argument.name]
+                else:
+                    continue
+                for tensor in tensor_arguments(value):
+                    if tensor.layout != torch.strided:
+                        continue
+                    storage_id = tensor.untyped_storage()._cdata
+                    if storage_id in storage_names:
+                        events.append((
+                            storage_names[storage_id], str(func), argument.name,
+                        ))
+            return func(*args, **kwargs)
+
+    try:
+        for owner, path in owners.values():
+            original = vars(owner)
+            wrapped = observed_dict(original)
+            if 't03_extra' in original:
+                dict.__setitem__(
+                    wrapped, 't03_extra',
+                    wrap_nested(original['t03_extra'], f'{path}.t03_extra'),
+                )
+            originals.append((owner, original))
+            object.__setattr__(owner, '__dict__', wrapped)
+            container_names[id(wrapped)] = f'{path}.__dict__'
+        with StorageWriteMonitor():
+            yield
+    finally:
+        for owner, original in reversed(originals):
+            object.__setattr__(owner, '__dict__', original)
