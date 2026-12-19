@@ -64,6 +64,10 @@ def build_loss(monkeypatch):
         (torch.utils.data.DataLoader, '__init__'),
         (torch, 'load'),
         (torch, 'from_file'),
+        (torch._C, 'PyTorchFileReader'),
+        (torch._C, 'import_ir_module'),
+        (torch.serialization, '_open_file'),
+        (torch.serialization, '_open_zipfile_reader'),
         (safetensors, 'safe_open'),
         (safetensors.torch, 'safe_open'),
         (safetensors.torch, 'load_file'),
@@ -961,6 +965,10 @@ def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, inv
 
     entries = [(_io, 'open_code'), (io, 'open_code'), (_io, 'open'), (_io, 'FileIO'), (torch.autograd, 'grad')]
     entries.extend([
+        (torch._C, 'PyTorchFileReader'),
+        (torch._C, 'import_ir_module'),
+        (torch.serialization, '_open_file'),
+        (torch.serialization, '_open_zipfile_reader'),
         (os, 'open'), (os, 'fdopen'), (os, 'read'),
         (sys.modules[os.name], 'open'), (sys.modules[os.name], 'read'),
         *[(mod, name) for mod in (sqlite3, sqlite3.dbapi2, _sqlite3) for name in ('connect', 'Connection')],
@@ -1117,3 +1125,301 @@ def test_c1_fourteen_asymmetric_ratios_across_label_dtypes(build_loss, weighted,
     torch.testing.assert_close(logits.grad, expected_grad, rtol=1e-6, atol=0.0)
     _assert_targets_unchanged(labels, labels_original)
     _assert_targets_unchanged(targets, original)
+
+
+def _c5_check_loss_source(source):
+    """僅解析原始碼，逐一核對模組依賴、名稱來源、屬性及呼叫。"""
+    import ast
+
+    tree = ast.parse(source)
+    tensor_ops = set(
+        'sum mean count_nonzero numel isfinite isnan isinf is_floating_point '
+        'all any eq ne gt ge lt le logical_and logical_or logical_not '
+        'add sub mul div true_divide neg abs clone detach squeeze unsqueeze '
+        'reshape zeros_like ones_like full_like where equal'.split()
+    )
+    methods = tensor_ops | set(
+        'dim size item to float double long int bool type_as contiguous view'.split()
+    )
+    properties = {'shape', 'ndim', 'dtype', 'device'}
+    dtypes = set(
+        'float float16 float32 float64 double half bfloat16 bool uint8 '
+        'int8 int16 int32 int64 int long'.split()
+    )
+    torch_calls = {'torch.' + name for name in tensor_ops | {'is_tensor', 'tensor', 'as_tensor'}}
+    bce = 'torch.nn.BCEWithLogitsLoss'
+    torch_calls.add(bce)
+    torch_values = {'torch.' + name for name in dtypes | {'Tensor', 'dtype', 'device'}}
+    modules = {'torch', 'torch.nn'}
+    builtins_allowed = {'isinstance', 'len', 'bool', 'int', 'float', 'ValueError'}
+    aliases = {}
+    functions = set()
+    constants = set()
+
+    def require(condition, node):
+        if not condition:
+            raise AssertionError(
+                f'losses.py 第 {getattr(node, "lineno", 0)} 行不在正面清單：{ast.unparse(node)}'
+            )
+
+    def bind(name, node):
+        require(not name.startswith('__') and name not in builtins_allowed, node)
+        require(name not in aliases and name not in functions and name not in constants, node)
+
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            if isinstance(stmt, ast.ImportFrom):
+                require(stmt.level == 0, stmt)
+                if stmt.module == '__future__':
+                    require(all(a.name == 'annotations' and a.asname is None for a in stmt.names), stmt)
+                    continue
+                require(stmt.module in modules, stmt)
+            for alias in stmt.names:
+                if isinstance(stmt, ast.Import):
+                    require(alias.name in modules, stmt)
+                    name = alias.asname or 'torch'
+                    path = alias.name if alias.asname else 'torch'
+                else:
+                    name = alias.asname or alias.name
+                    path = f'{stmt.module}.{alias.name}'
+                    require(path in modules | torch_calls | torch_values, stmt)
+                if name in aliases:
+                    require(aliases[name] == path, stmt)
+                else:
+                    bind(name, stmt)
+                    aliases[name] = path
+        elif isinstance(stmt, ast.FunctionDef):
+            bind(stmt.name, stmt)
+            require(not stmt.decorator_list and not getattr(stmt, 'type_params', ()), stmt)
+            functions.add(stmt.name)
+        elif isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            require(isinstance(stmt.value, ast.Constant), stmt)
+            for target in targets:
+                require(isinstance(target, ast.Name), target)
+                bind(target.id, target)
+                constants.add(target.id)
+        else:
+            require(isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Constant)
+                    and isinstance(stmt.value.value, str), stmt)
+
+    def imported_path(node):
+        if isinstance(node, ast.Name):
+            return aliases.get(node.id)
+        if isinstance(node, ast.Attribute):
+            base = imported_path(node.value)
+            if base is not None:
+                return f'{base}.{node.attr}'
+        return None
+
+    def check(node, local):
+        if node is None:
+            return
+        path = imported_path(node)
+        if path is not None:
+            require(path in torch_values or path == bce, node)
+            return
+        if isinstance(node, ast.Name):
+            require(node.id in local | constants | {'bool', 'int', 'float', 'ValueError'}, node)
+        elif isinstance(node, ast.Constant):
+            require(type(node.value) in {str, int, float, bool, type(None)}, node)
+        elif isinstance(node, ast.Attribute):
+            require(node.attr in properties, node)
+            check(node.value, local)
+        elif isinstance(node, ast.Call):
+            callee = node.func
+            path = imported_path(callee)
+            if path is not None:
+                require(path in torch_calls, callee)
+            elif isinstance(callee, ast.Name):
+                require(callee.id in builtins_allowed | functions, callee)
+            else:
+                require(isinstance(callee, ast.Attribute) and callee.attr in methods, callee)
+                check(callee.value, local)
+            for arg in node.args:
+                check(arg, local)
+            for kw in node.keywords:
+                require(kw.arg is not None and not kw.arg.startswith('_') and kw.arg != 'out', kw)
+                check(kw.value, local)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                require(isinstance(target, ast.Name) and target.id in local | constants, target)
+            if isinstance(node, ast.AnnAssign):
+                check(node.annotation, local)
+            check(node.value, local)
+        elif isinstance(node, ast.Raise):
+            require(node.cause is None and node.exc is not None, node)
+            exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            require(isinstance(exc, ast.Name) and exc.id == 'ValueError', node)
+            check(node.exc, local)
+        elif isinstance(node, ast.Expr):
+            require(isinstance(node.value, ast.Constant) and isinstance(node.value.value, str), node)
+        elif isinstance(node, (ast.Return, ast.If, ast.IfExp, ast.Compare, ast.BoolOp,
+                               ast.UnaryOp, ast.BinOp, ast.Subscript, ast.Slice,
+                               ast.Tuple, ast.List, ast.JoinedStr, ast.FormattedValue)):
+            for child in ast.iter_child_nodes(node):
+                check(child, local)
+        else:
+            require(isinstance(node, (
+                ast.Load, ast.Add, ast.Sub, ast.Mult, ast.Div, ast.FloorDiv, ast.Mod,
+                ast.Pow, ast.BitAnd, ast.BitOr, ast.BitXor, ast.Invert, ast.Not,
+                ast.UAdd, ast.USub, ast.And, ast.Or, ast.Eq, ast.NotEq, ast.Lt,
+                ast.LtE, ast.Gt, ast.GtE, ast.Is, ast.IsNot, ast.In, ast.NotIn,
+            )), node)
+
+    for stmt in tree.body:
+        if isinstance(stmt, (ast.Import, ast.ImportFrom)):
+            continue
+        if not isinstance(stmt, ast.FunctionDef):
+            check(stmt, set())
+            continue
+        args = stmt.args
+        require(args.vararg is None and args.kwarg is None, stmt)
+        params = args.posonlyargs + args.args + args.kwonlyargs
+        local = {arg.arg for arg in params}
+        local.update(n.id for n in ast.walk(stmt)
+                     if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+        for name in local:
+            bind(name, stmt)
+        for arg in params:
+            check(arg.annotation, set())
+        check(stmt.returns, set())
+        for default in args.defaults + args.kw_defaults:
+            if default is not None:
+                require(isinstance(default, ast.Constant), default)
+                check(default, set())
+        for line in stmt.body:
+            check(line, local)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c5_pure_tensor_loss_module(build_loss, weighted):
+    """驗收標準 5：全模組僅允許純張量操作，兩模式均依傳入標籤建立正確的平均 BCE。"""
+    from textwrap import dedent
+
+    good = dedent('''
+        from __future__ import annotations
+        import torch as t
+        from torch import Tensor, nn
+        from torch.nn import BCEWithLogitsLoss as BCE
+
+        def example(x: Tensor, *, weighted: bool) -> nn.BCEWithLogitsLoss:
+            if x.ndim != 2 or x.numel() == 0:
+                raise ValueError('shape')
+            if not t.isfinite(x).all() or not ((x == 0) | (x == 1)).all():
+                raise ValueError('labels')
+            counts = x.sum(dim=0, dtype=t.float64)
+            ratio = (x.shape[0] - counts) / counts
+            return BCE(pos_weight=ratio if weighted else None, reduction='mean')
+    ''')
+    _c5_check_loss_source(good)
+    _c5_check_loss_source(dedent('''
+        import torch
+        import torch.nn as nn
+        from torch import sum as total
+
+        def example(x: torch.Tensor):
+            if not isinstance(x, torch.Tensor):
+                raise ValueError('tensor')
+            n = total(x.to(dtype=torch.float32), dim=0)
+            return nn.BCEWithLogitsLoss(pos_weight=torch.div(x.size(0) - n, n))
+    '''))
+
+    # 所有反例僅送入 AST，不匯入、不編譯執行，也不觸碰反例中的路徑。
+    bad_modules = [
+        'import os',
+        'import pathlib as torch',
+        'import torch.serialization as serial',
+        'from torch import load as sum',
+        'from torch.nn import Module as BCE',
+        'from torch import *',
+        'from .torch import Tensor',
+        'from __future__ import division',
+        'import torch\nreader = torch._C.PyTorchFileReader',
+        'import torch\ntorch.load("local.pt")',
+        'import torch\n@torch.no_grad()\ndef hidden(x):\n    return x',
+        'import torch\ndef hidden(x=torch.load("local.pt")):\n    return x',
+        'import torch\ndef hidden(x: torch.load("local.pt")):\n    return x',
+        'import torch\ndef hidden(x):\n    return torch.load("local.pt")',
+        'import torch as t\ndef hidden(t):\n    return t.sum()',
+        'import torch as t\ndef hidden(x):\n    t = x\n    return t.sum()',
+        'import torch\ntorch.sum = torch.load',
+    ]
+    bad_expressions = [
+        'open("local.pt", "rb")',
+        '__import__("os")',
+        'getattr(t, "load")("local.pt")',
+        'getattr(x, "sum")()',
+        'vars(t)["load"]("local.pt")',
+        'globals()["open"]("local.pt")',
+        't.__dict__["load"]("local.pt")',
+        'x.__class__.__mro__',
+        't._C.PyTorchFileReader("local.pt")',
+        't._C.import_ir_module(None, "local.pt")',
+        't.serialization._open_file("local.pt", "rb")',
+        't.serialization._open_zipfile_reader("local.pt")',
+        't.from_file("local.pt")',
+        't.UntypedStorage.from_file("local.pt")',
+        't.jit.load("local.pt")',
+        't.hub.download_url_to_file("url", "local.pt")',
+        't.utils.data.DataLoader(x)',
+        't.optim.SGD([x], lr=0.1)',
+        't.autograd.grad(x, x)',
+        'x.backward()',
+        'x.numpy()',
+        'x.storage()',
+        'x.add_(1)',
+        't.nn.functional.sigmoid(x)',
+        't.unknown.sum(x)',
+        't.nn.sum(x)',
+        't.sum(x, dim=open("local.pt"))',
+        't.sum(x, out=x)',
+        't.sum(**options)',
+        '(lambda y: y)(x)',
+        '(t.sum if x.ndim else t.load)(x)',
+        '[t.load][0]("local.pt")',
+        'x.sum.__call__()',
+        't.sum(x).__class__',
+        'f"{open(\'local.pt\')}"',
+    ]
+    prefix = 'import torch as t\ndef hidden(x):\n    '
+    bad_modules.extend(prefix + 'return ' + expr for expr in bad_expressions)
+    bad_modules.extend(prefix + body for body in [
+        'import os\n    return x',
+        'reader = t._C.PyTorchFileReader\n    return reader("local.pt")',
+        'alias = t\n    return alias.load("local.pt")',
+        'fn = x.sum\n    return fn()',
+        'fn = t.sum\n    return fn(x)',
+        'x.sum = t.load\n    return x',
+        'if False:\n        return t.load("local.pt")\n    return x',
+        'def nested():\n        return open("local.pt")\n    return x',
+    ])
+    for source in bad_modules:
+        with pytest.raises(AssertionError):
+            _c5_check_loss_source(source)
+
+    root = Path(__file__).resolve().parents[1]
+    source_path = root / 'src' / 'chestxraylab' / 'losses.py'
+    module = sys.modules['chestxraylab.losses']
+    assert Path(module.__file__).resolve() == source_path.resolve()
+    source = source_path.read_text(encoding='utf-8-sig')
+    targets = torch.tensor([[1, 0, 1]] + [[0, 1, 1]] * 2 + [[0, 1, 0]] * 5)
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=weighted)
+    _c5_check_loss_source(source)
+    _assert_targets_unchanged(targets, original)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (3,)
+        expected = torch.tensor([7.0, 1 / 7, 5 / 3], dtype=torch.float64)
+        torch.testing.assert_close(weight.double(), expected, rtol=1e-6, atol=0.0)
+    else:
+        assert criterion.pos_weight is None
+        _assert_unweighted_zero_logits(criterion, targets)
