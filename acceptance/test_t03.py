@@ -104,9 +104,11 @@ def test_c1_linear_probe_freezes_backbone_and_updates_only_head(
     original = tuple(model.backbone.parameters())
     expected = {id(p): head_lr for p in head}
     probe_reference = deepcopy(model)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr)
     assert model.backbone.training is False
     assert all(not module.training for module in model.backbone.modules())
     assert all(not p.requires_grad for p in model.backbone.parameters())
@@ -163,9 +165,11 @@ def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     expected.update({id(p): backbone_lr for p in model.backbone.parameters()})
 
     initial_mode = model.training
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'full', head_lr=head_lr, backbone_lr=backbone_lr
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'full', head_lr=head_lr, backbone_lr=backbone_lr)
     assert all(m.training is initial_mode for m in model.modules())
 
     assert all(p.requires_grad for p in model.parameters())
@@ -208,6 +212,7 @@ def test_c3_lora_targets_configuration_optimizer_and_gradients(
         for name, module in model.backbone.named_modules()
         if name.rsplit('.', 1)[-1] in {'q_proj', 'v_proj'}
     }
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model,
         'lora',
@@ -215,6 +220,7 @@ def test_c3_lora_targets_configuration_optimizer_and_gradients(
         backbone_lr=backbone_lr,
         **options,
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options)
     model.train()
 
     layers = [
@@ -275,9 +281,11 @@ def test_c3_lora_covers_every_attention_layer(model):
     }
     head = tuple(model.head.parameters())
     original = tuple(model.backbone.parameters())
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, rank=2, alpha=4
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, rank=2, alpha=4)
 
     layers = [module for module in model.modules() if isinstance(module, LoraLayer)]
     assert len(targets) == 4
@@ -401,6 +409,8 @@ def test_c4_invalid_arguments_leave_model_unchanged(
 
     with monkeypatch.context() as monitor:
         events = _monitor_changes(model, monitor)
+        initial_behavior = _t03_behavior_snapshot(model)
+        _t03_watch_temporary_behavior(model, monitor, events)
         with pytest.raises(ValueError):
             configure_strategy(
                 model,
@@ -411,6 +421,7 @@ def test_c4_invalid_arguments_leave_model_unchanged(
                 alpha=alpha,
             )
 
+    assert _t03_behavior_snapshot(model) == initial_behavior
     after = _snapshot(model)
     assert after['modules'] == before['modules']
     assert after['parameters'] == before['parameters']
@@ -442,9 +453,11 @@ def test_c1_linear_probe_ready_before_train(model, head_lr, backbone_lr, options
     original = tuple(model.backbone.parameters())
     expected = {id(p): head_lr for p in head}
     probe_reference = deepcopy(model)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr, **options)
     assert expected
     assert all(not module.training for module in model.backbone.modules())
     assert all(not p.requires_grad for p in original)
@@ -479,9 +492,11 @@ def test_c2_full_preserves_mode_and_accepts_valid_options(
     expected = {id(p): head_lr for p in head}
     expected.update({id(p): backbone_lr for p in original})
     initial_reference = deepcopy(model)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'full', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'full', head_lr=head_lr, backbone_lr=backbone_lr, **options)
     assert model.training is training
     assert all(module.training is training for module in model.modules())
     assert all(p.requires_grad for p in model.parameters())
@@ -509,9 +524,11 @@ def test_c3_lora_ready_before_train_and_preserves_mode(
     }
     rank = options.get('rank', 8)
     alpha = options.get('alpha', 16)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options)
     assert model.training is training
     assert all(module.training is training for module in model.modules())
     layers = [
@@ -675,7 +692,7 @@ def test_c4_invalid_rates_preserve_hooks_and_methods(
 
 @pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
 @pytest.mark.parametrize('invalid_key', ['rank', 'alpha'])
-@pytest.mark.parametrize('invalid_value', [0, -1, 1.5], ids=['zero', 'negative', 'fractional'])
+@pytest.mark.parametrize('invalid_value', [0, -1, 1.5, 2.5], ids=['zero', 'negative', 'fractional', 'fractional-2-5'])
 @pytest.mark.parametrize('other', ['omitted', 'default', 'nondefault'])
 def test_c4_invalid_rank_or_alpha_preserves_hooks_and_methods(
     model, monkeypatch, strategy, invalid_key, invalid_value, other
@@ -772,9 +789,11 @@ def test_c1_linear_probe_initial_mode_and_open_interval(
     original = tuple(model.backbone.parameters())
     expected = {id(p): head_lr for p in head}
     probe_reference = deepcopy(model)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr, **options)
     assert expected
     assert all(not module.training for module in model.backbone.modules())
     assert all(not p.requires_grad for p in original)
@@ -808,9 +827,11 @@ def test_c2_full_open_interval_preserves_parameter_groups(
     expected = {id(p): HEAD_LR for p in head}
     expected.update({id(p): backbone_lr for p in original})
     initial_reference = deepcopy(model)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'full', head_lr=HEAD_LR, backbone_lr=backbone_lr, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'full', head_lr=HEAD_LR, backbone_lr=backbone_lr, **options)
     assert model.training is training
     assert all(module.training is training for module in model.modules())
     assert all(p.requires_grad for p in model.parameters())
@@ -836,9 +857,11 @@ def test_c3_lora_open_interval_preserves_adapters_and_mode(
     }
     rank = options.get('rank', 8)
     alpha = options.get('alpha', 16)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'lora', head_lr=HEAD_LR, backbone_lr=backbone_lr, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'lora', head_lr=HEAD_LR, backbone_lr=backbone_lr, **options)
     assert model.training is training
     assert all(module.training is training for module in model.modules())
     layers = [
@@ -1092,6 +1115,10 @@ def test_c4_invalid_rates_keep_registered_hook_and_method_identity(
         pytest.param(False, {'alpha': 0}, id='eval-zero-alpha'),
         pytest.param(False, {'rank': -1, 'alpha': 16}, id='eval-negative-rank'),
         pytest.param(False, {'rank': 8, 'alpha': -1}, id='eval-negative-alpha'),
+        pytest.param(False, {'rank': 8, 'alpha': 2.5}, id='eval-fractional-alpha-2-5'),
+        pytest.param(True, {'rank': 8, 'alpha': 2.5}, id='train-fractional-alpha-2-5'),
+        pytest.param(False, {'rank': 2.5, 'alpha': 16}, id='eval-fractional-rank-2-5'),
+        pytest.param(True, {'rank': 2.5, 'alpha': 16}, id='train-fractional-rank-2-5'),
         pytest.param(False, {'rank': 1.5, 'alpha': 4}, id='eval-fractional-rank'),
         pytest.param(False, {'rank': 2, 'alpha': 1.5}, id='eval-fractional-alpha'),
         pytest.param(True, {'rank': -1, 'alpha': 4}, id='train-negative-rank'),
@@ -1357,6 +1384,10 @@ def test_c4_rejected_rates_preserve_parameter_hooks_and_gradients(
         pytest.param(False, {'alpha': 0}, id='default-rank-zero-alpha'),
         pytest.param(True, {'rank': -1, 'alpha': 16}, id='negative-rank'),
         pytest.param(False, {'rank': 8, 'alpha': -1}, id='negative-alpha'),
+        pytest.param(False, {'rank': 8, 'alpha': 2.5}, id='eval-fractional-alpha-2-5'),
+        pytest.param(True, {'rank': 8, 'alpha': 2.5}, id='train-fractional-alpha-2-5'),
+        pytest.param(False, {'rank': 2.5, 'alpha': 16}, id='eval-fractional-rank-2-5'),
+        pytest.param(True, {'rank': 2.5, 'alpha': 16}, id='train-fractional-rank-2-5'),
         pytest.param(False, {'rank': 1.5, 'alpha': 4}, id='fractional-rank'),
         pytest.param(True, {'rank': 2, 'alpha': 1.5}, id='fractional-alpha'),
     ],
@@ -1484,9 +1515,11 @@ def test_c3_multilayer_lora_immediate_mode_groups_and_gradient_paths(
     assert len({id(base) for base in targets.values()}) == 4
     original = tuple(model.backbone.parameters())
     head = tuple(model.head.parameters())
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options)
     assert model.training is training
     assert all(module.training is training for module in model.modules())
     layers = [module for module in model.modules() if isinstance(module, LoraLayer)]
@@ -1737,9 +1770,11 @@ def test_c3_lora_original_attention_projection_identity(model, training):
         head = tuple(case.head.parameters())
         rank = options.get('rank', 8)
         alpha = options.get('alpha', 16)
+        saved_state = _t03_state_before(case)
         optimizer = configure_strategy(
             case, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options
         )
+        _t03_immediate_contract(saved_state, optimizer, case, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options)
         assert all(m.training is training for m in case.modules())
         layers, adapters = _t03_verify_projection_sites(
             case, backbone, sites, rank, alpha
@@ -1806,7 +1841,7 @@ def _t03_invalid_archive_options():
         ('rank', 'alpha', (16, 4)),
         ('alpha', 'rank', (8, 2)),
     ):
-        for value in (0, -1, 1.5):
+        for value in (0, -1, 1.5, 2.5):
             yield {key: value}
             for valid in defaults:
                 yield {key: value, other: valid}
@@ -1863,9 +1898,11 @@ def _t03_check_preserved_weights(model, strategy, training, options):
     assert original_backbone and original_head
     sites = _t03_projection_sites(model) if strategy == 'lora' else ()
     initial_reference = deepcopy(model)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options)
     initial_adapters = None
     for after_train in (False, True):
         if after_train:
@@ -1941,6 +1978,7 @@ def _t03_asymmetric_tensor(reference, offset, amplitude):
 
 def _t03_check_isolated_lora_paths(model, options, training=False):
     model.train(training)
+    independent = deepcopy(model)
     backbone = model.backbone
     sites = _t03_projection_sites(model)
     pristine = [deepcopy(site[-1]) for site in sites]
@@ -1948,9 +1986,11 @@ def _t03_check_isolated_lora_paths(model, options, training=False):
     head = tuple(model.head.parameters())
     rank = options.get('rank', 8)
     alpha = options.get('alpha', 16)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options)
     if not training:
         assert all(not module.training for module in model.modules())
     assert all(module.training is training for module in model.modules())
@@ -1969,7 +2009,9 @@ def _t03_check_isolated_lora_paths(model, options, training=False):
         for _, _, a, b in branches:
             a.zero_()
             b.zero_()
+        untouched = independent(pixels).detach().clone()
         baseline = model(pixels).detach().clone()
+        torch.testing.assert_close(baseline, untouched, rtol=1e-5, atol=1e-7)
     assert isinstance(baseline, torch.Tensor)
     assert torch.isfinite(baseline).all()
     for index, (path, name, a, b) in enumerate(branches):
@@ -1997,6 +2039,7 @@ def _t03_check_isolated_lora_paths(model, options, training=False):
             b.zero_()
             restored = model(pixels)
         torch.testing.assert_close(restored, baseline, rtol=0, atol=0)
+        torch.testing.assert_close(restored, untouched, rtol=1e-5, atol=1e-7)
 
 
 @pytest.mark.parametrize('model', [1, 2], indirect=True)
@@ -2018,16 +2061,22 @@ def test_c3_lora_isolated_effective_gradients_in_train_mode(model, options):
 
 def _t03_check_head_after_eval_to_train(model, strategy, options):
     model.eval()
+    initial_original = tuple(model.backbone.parameters())
     reference = deepcopy(model) if strategy == 'full' else None
     head = tuple(model.head.named_parameters())
     backbone = model.backbone
     sites = _t03_projection_sites(model) if strategy == 'lora' else ()
     initial_reference = deepcopy(model)
-    configure_strategy(
+    saved_state = _t03_state_before(model)
+    optimizer = configure_strategy(
         model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
+    _t03_immediate_contract(saved_state, optimizer, model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options)
     model.eval()
     model.train()
+    if strategy == 'lora':
+        assert all(not p.requires_grad for p in initial_original)
+        _assert_optimizer(optimizer, {id(p): HEAD_LR for p in model.parameters() if p.requires_grad})
     assert model.training
     assert model.head.training
     if strategy == 'linear_probe':
@@ -2069,6 +2118,7 @@ def _t03_check_head_after_eval_to_train(model, strategy, options):
         assert torch.count_nonzero(parameter.grad).item() > 0, (strategy, name)
     if strategy == 'lora':
         _assert_gradients(adapters)
+        assert all(p.grad is None for p in initial_original)
         for (path, _, name, _), layer in zip(sites, layers):
             key = next(iter(layer.lora_A))
             a = layer.lora_A[key].weight
@@ -2209,9 +2259,11 @@ def _t03_check_nextafter_success(model, strategy, head_lr, training, upper):
     assert original and head
     sites = _t03_projection_sites(model) if strategy == 'lora' else ()
     initial_reference = deepcopy(model)
+    saved_state = _t03_state_before(model)
     optimizer = configure_strategy(
         model, strategy, head_lr=head_lr, backbone_lr=backbone_lr
     )
+    _t03_immediate_contract(saved_state, optimizer, model, strategy, head_lr=head_lr, backbone_lr=backbone_lr)
     adapters = ()
     if strategy == 'lora':
         layers, adapters = _t03_verify_projection_sites(model, backbone, sites, 8, 16)
@@ -2469,3 +2521,172 @@ def _t03_projected_update(layer, pristine, a, b, alpha, rank):
             torch.testing.assert_close(
                 actual_grad, expected_grad, rtol=1e-5, atol=1e-7
             )
+
+
+def _t03_state_before(model):
+    """保存策略設定前的模式、原始參數、權重及注意力投影。"""
+    backbone = model.backbone
+    head = model.head
+    backbone_weights = _t03_original_weight_snapshot(backbone)
+    head_weights = _t03_original_weight_snapshot(head)
+    assert backbone_weights and head_weights
+    return (
+        model.training,
+        backbone,
+        head,
+        backbone_weights,
+        head_weights,
+        _t03_projection_sites(model),
+    )
+
+
+def _t03_immediate_contract(
+    saved_state, optimizer, model, strategy, *, head_lr, backbone_lr, rank=8, alpha=16
+):
+    """在任何模式切換或前向運算之前驗證策略設定結果。"""
+    training, backbone, head, original_backbone, original_head, sites = saved_state
+    assert strategy in {'linear_probe', 'full', 'lora'}
+    assert model.head is head
+    adapters = ()
+    if strategy == 'lora':
+        layers, adapters = _t03_verify_projection_sites(
+            model, backbone, sites, rank, alpha
+        )
+        assert len(layers) == len(sites)
+        assert len(adapters) == 2 * len(sites)
+        for layer in layers:
+            adapter = next(iter(layer.lora_A))
+            assert layer.r[adapter] == rank
+            assert layer.lora_alpha[adapter] == alpha
+            assert layer.scaling[adapter] == alpha / rank
+    else:
+        assert model.backbone is backbone
+        assert not any(isinstance(module, LoraLayer) for module in model.modules())
+        for path, attention, name, base in sites:
+            assert backbone.get_submodule(path) is attention, (path, name)
+            assert getattr(attention, name) is base, (path, name)
+            assert attention._modules[name] is base, (path, name)
+
+    _t03_assert_original_weights(model.backbone, original_backbone, adapters)
+    _t03_assert_original_weights(model.head, original_head)
+    _t03_assert_original_weights(model, original_backbone + original_head, adapters)
+
+    if strategy == 'linear_probe':
+        assert all(module.training is False for module in model.backbone.modules())
+    else:
+        assert all(module.training is training for module in model.modules())
+
+    expected = {id(parameter): head_lr for _, _, parameter, _ in original_head}
+    assert all(parameter.requires_grad for _, _, parameter, _ in original_head)
+    if strategy == 'full':
+        assert all(parameter.requires_grad for _, _, parameter, _ in original_backbone)
+        expected.update(
+            {id(parameter): backbone_lr for _, _, parameter, _ in original_backbone}
+        )
+    else:
+        assert all(
+            not parameter.requires_grad for _, _, parameter, _ in original_backbone
+        )
+    if strategy == 'lora':
+        assert all(parameter.requires_grad for parameter in adapters)
+        expected.update({id(parameter): head_lr for parameter in adapters})
+
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+    for group in optimizer.param_groups:
+        assert group['weight_decay'] == 0
+        assert group['lr'] in (
+            (head_lr, backbone_lr) if strategy == 'full' else (head_lr,)
+        )
+        for parameter in group['params']:
+            assert parameter.requires_grad
+            assert group['lr'] == expected[id(parameter)]
+
+
+def _t03_watch_temporary_behavior(model, monitor, events):
+    """疊加監控方法與 hook 的暫時異動，保留既有監控並由 monitor 還原。"""
+    from torch.utils.hooks import RemovableHandle
+
+    modules = {id(module): path for path, module in model.named_modules()}
+    parameters = {id(parameter): path for path, parameter in model.named_parameters()}
+    registries = {}
+    for path, owner in (*model.named_modules(), *model.named_parameters()):
+        for name, registry in vars(owner).items():
+            if '_hooks' in name and isinstance(registry, dict):
+                registries[id(registry)] = (path, name)
+        if isinstance(owner, torch.nn.Parameter):
+            for name in ('_backward_hooks', '_post_accumulate_grad_hooks'):
+                registry = getattr(owner, name, None)
+                if isinstance(registry, dict):
+                    registries[id(registry)] = (path, name)
+
+    def watch_attributes(cls, owners):
+        previous_setattr = cls.__setattr__
+        previous_delattr = cls.__delattr__
+
+        def is_behavior(owner, name):
+            return (
+                name in {'train', 'eval', 'forward', '__call__', '_call_impl'}
+                or '_hooks' in name
+                or name == '_is_full_backward_hook'
+                or callable(vars(owner).get(name))
+                or callable(getattr(type(owner), name, None))
+            )
+
+        def record_setattr(owner, name, value):
+            if id(owner) in owners and (
+                is_behavior(owner, name) or callable(value)
+            ):
+                events.append((owners[id(owner)], 'setattr', name))
+            return previous_setattr(owner, name, value)
+
+        def record_delattr(owner, name):
+            if id(owner) in owners and is_behavior(owner, name):
+                events.append((owners[id(owner)], 'delattr', name))
+            return previous_delattr(owner, name)
+
+        monitor.setattr(cls, '__setattr__', record_setattr)
+        monitor.setattr(cls, '__delattr__', record_delattr)
+
+    def watch_registration(cls, owners, name):
+        previous = getattr(cls, name)
+
+        def record_registration(owner, *args, **kwargs):
+            if id(owner) in owners:
+                events.append((owners[id(owner)], name))
+            handle = previous(owner, *args, **kwargs)
+            if id(owner) in owners and isinstance(handle, RemovableHandle):
+                registry = handle.hooks_dict_ref()
+                if registry is not None:
+                    registries[id(registry)] = (owners[id(owner)], name)
+            return handle
+
+        monitor.setattr(cls, name, record_registration)
+
+    watch_attributes(torch.nn.Module, modules)
+    watch_attributes(torch.nn.Parameter, parameters)
+    for cls, owners in (
+        (torch.nn.Module, modules),
+        (torch.nn.Parameter, parameters),
+    ):
+        for name in dir(cls):
+            if (
+                name.startswith(('register_', '_register_'))
+                and name.endswith('_hook')
+                and callable(getattr(cls, name, None))
+            ):
+                watch_registration(cls, owners, name)
+
+    previous_remove = RemovableHandle.remove
+
+    def record_remove(handle):
+        registry = handle.hooks_dict_ref()
+        if (
+            registry is not None
+            and id(registry) in registries
+            and handle.id in registry
+        ):
+            events.append((*registries[id(registry)], 'remove', handle.id))
+        return previous_remove(handle)
+
+    monitor.setattr(RemovableHandle, 'remove', record_remove)
