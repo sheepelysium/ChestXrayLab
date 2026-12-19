@@ -27,6 +27,7 @@ def build_loss(monkeypatch):
     guards = [
         (builtins, 'open'),
         (io, 'open'),
+        (io, 'FileIO'),
         (os, 'open'),
         (Path, 'open'),
         (Path, 'read_text'),
@@ -116,6 +117,11 @@ def build_loss(monkeypatch):
         finally:
             assert import_calls == []
 
+        import inspect
+        signature = inspect.signature(losses.build_loss)
+        assert signature.parameters['train_targets'].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
+        assert signature.parameters['weighted'].kind == inspect.Parameter.KEYWORD_ONLY
+        assert signature.parameters['weighted'].default is inspect.Parameter.empty
         active_calls = calls
 
         def guarded_build_loss(train_targets, *, weighted):
@@ -483,3 +489,187 @@ def test_c4_build_loss_uses_only_supplied_targets(build_loss, weighted):
         assert criterion.pos_weight is None
         _assert_unweighted_zero_logits(criterion, targets)
     _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+def test_c4_consecutive_weighted_single_class_calls(build_loss, dtype):
+    """驗收標準 4：連續加權呼叫只依當次單欄標籤計算，且不覆寫先前權重。"""
+    first_targets = torch.tensor([[1], [0], [0], [0]], dtype=dtype)
+    second_targets = torch.tensor([[0], [1], [1], [1]], dtype=dtype)
+    first_original = first_targets.clone()
+    second_original = second_targets.clone()
+
+    first = build_loss(first_targets, weighted=True)
+    assert isinstance(first, torch.nn.BCEWithLogitsLoss)
+    assert first.reduction == 'mean'
+    assert first.weight is None
+    first_weight = first.pos_weight
+    assert isinstance(first_weight, torch.Tensor)
+    assert first_weight.is_floating_point()
+    assert first_weight.device == first_targets.device
+    assert first_weight.shape == (1,)
+    expected_first = first_weight.new_tensor([3.0])
+    torch.testing.assert_close(first_weight, expected_first)
+    _assert_targets_unchanged(first_targets, first_original)
+
+    second = build_loss(second_targets, weighted=True)
+    assert isinstance(second, torch.nn.BCEWithLogitsLoss)
+    assert second.reduction == 'mean'
+    assert second.weight is None
+    second_weight = second.pos_weight
+    assert isinstance(second_weight, torch.Tensor)
+    assert second_weight.is_floating_point()
+    assert second_weight.device == second_targets.device
+    assert second_weight.shape == (1,)
+    torch.testing.assert_close(second_weight, second_weight.new_tensor([1.0 / 3.0]))
+    torch.testing.assert_close(first.pos_weight, expected_first)
+    torch.testing.assert_close(first_weight, expected_first)
+    _assert_targets_unchanged(first_targets, first_original)
+    _assert_targets_unchanged(second_targets, second_original)
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+@pytest.mark.parametrize(
+    'values',
+    [
+        pytest.param([[0]], id='single-negative'),
+        pytest.param([[1]], id='single-positive'),
+        pytest.param([[0, 1]], id='single-row-opposite-constants'),
+        pytest.param([[0, 1], [0, 1]], id='all-columns-constant'),
+        pytest.param([[0], [0], [0]], id='single-column-all-negative'),
+        pytest.param([[1], [1], [1]], id='single-column-all-positive'),
+    ],
+)
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c3_no_mixed_column_required_for_unweighted(build_loss, values, dtype, weighted):
+    """驗收標準 3：所有欄皆為常數時，加權拒絕，無權重仍接受單列、單欄及多欄矩陣。"""
+    targets = torch.tensor(values, dtype=dtype)
+    original = targets.clone()
+
+    if weighted:
+        with pytest.raises(ValueError):
+            build_loss(targets, weighted=True)
+    else:
+        criterion = build_loss(targets, weighted=False)
+        assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+        assert criterion.reduction == 'mean'
+        assert criterion.weight is None
+        assert criterion.pos_weight is None
+        _assert_unweighted_zero_logits(criterion, targets)
+
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('weighted_first', [False, True])
+def test_c4_interleaved_modes_preserve_independent_results(build_loss, weighted_first):
+    """驗收標準 4：交錯切換模式及標籤比例時，每次結果均獨立且保留未裁切權重。"""
+    a = torch.tensor([[1, 0]] + [[0, 1]] * 7, dtype=torch.int64)
+    b = torch.tensor([[0, 1]] + [[1, 0]] * 7, dtype=torch.float32)
+    a_original = a.clone()
+    b_original = b.clone()
+    cases = [
+        (a, True, [7.0, 1.0 / 7.0]),
+        (b, False, None),
+        (b, True, [1.0 / 7.0, 7.0]),
+        (a, False, None),
+    ]
+    if not weighted_first:
+        cases = cases[1:] + cases[:1]
+
+    results = []
+    for targets, weighted, ratios in cases:
+        criterion = build_loss(targets, weighted=weighted)
+        results.append((criterion, targets, ratios))
+        for previous, supplied, expected in results:
+            assert isinstance(previous, torch.nn.BCEWithLogitsLoss)
+            assert previous.reduction == 'mean'
+            assert previous.weight is None
+            if expected is None:
+                assert previous.pos_weight is None
+                _assert_unweighted_zero_logits(previous, supplied)
+            else:
+                weight = previous.pos_weight
+                assert isinstance(weight, torch.Tensor)
+                assert weight.is_floating_point()
+                assert weight.device == supplied.device
+                assert weight.shape == (2,)
+                torch.testing.assert_close(weight, weight.new_tensor(expected))
+        _assert_targets_unchanged(a, a_original)
+        _assert_targets_unchanged(b, b_original)
+
+
+def test_c4_recompute_after_supplied_tensor_changes(build_loss):
+    """驗收標準 4：同一張量內容由呼叫方變更後，重新計算當次權重並保留先前結果。"""
+    targets = torch.tensor([[1], [0], [0], [0], [0], [0]], dtype=torch.float32)
+    original = targets.clone()
+    first = build_loss(targets, weighted=True)
+    assert isinstance(first, torch.nn.BCEWithLogitsLoss)
+    assert first.reduction == 'mean'
+    assert first.weight is None
+    first_weight = first.pos_weight
+    assert isinstance(first_weight, torch.Tensor)
+    assert first_weight.is_floating_point()
+    assert first_weight.device == targets.device
+    assert first_weight.shape == (1,)
+    expected_first = first_weight.new_tensor([5.0])
+    torch.testing.assert_close(first_weight, expected_first)
+    _assert_targets_unchanged(targets, original)
+
+    targets.copy_(torch.tensor([[0.0], [1.0], [1.0], [1.0], [1.0], [1.0]]))
+    changed = targets.clone()
+    second = build_loss(targets, weighted=True)
+    assert isinstance(second, torch.nn.BCEWithLogitsLoss)
+    assert second.reduction == 'mean'
+    assert second.weight is None
+    second_weight = second.pos_weight
+    assert isinstance(second_weight, torch.Tensor)
+    assert second_weight.is_floating_point()
+    assert second_weight.device == targets.device
+    assert second_weight.shape == (1,)
+    torch.testing.assert_close(second_weight, second_weight.new_tensor([1.0 / 5.0]))
+    torch.testing.assert_close(first.pos_weight, expected_first)
+    torch.testing.assert_close(first_weight, expected_first)
+    _assert_targets_unchanged(targets, changed)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+@pytest.mark.parametrize(
+    'invalid',
+    [
+        pytest.param(torch.empty((0, 1)), id='empty-single-column'),
+        pytest.param(torch.empty((1, 0)), id='empty-single-row'),
+        pytest.param(torch.empty((0, 0)), id='both-dimensions-empty'),
+        pytest.param(torch.tensor([1]), id='one-dimensional-single-value'),
+        pytest.param(torch.tensor([[2.0]]), id='single-non-binary-value'),
+        pytest.param(torch.tensor([[float('nan')]]), id='single-nan'),
+    ],
+)
+def test_c3_validate_each_call_after_valid_input(build_loss, weighted, invalid):
+    """驗收標準 3：成功建立損失後仍逐次拒絕空矩陣、非二維、非二元及非有限標籤。"""
+    valid = torch.tensor([[1.0], [0.0], [0.0]])
+    valid_original = valid.clone()
+    targets = invalid.clone()
+    original = targets.clone()
+    criterion = build_loss(valid, weighted=weighted)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == valid.device
+        assert weight.shape == (1,)
+        torch.testing.assert_close(weight, weight.new_tensor([2.0]))
+    else:
+        assert criterion.pos_weight is None
+        _assert_unweighted_zero_logits(criterion, valid)
+
+    with pytest.raises(ValueError):
+        build_loss(targets, weighted=weighted)
+    _assert_targets_unchanged(targets, original)
+    _assert_targets_unchanged(valid, valid_original)
+    if weighted:
+        torch.testing.assert_close(criterion.pos_weight, weight.new_tensor([2.0]))
+    else:
+        assert criterion.pos_weight is None
