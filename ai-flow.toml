@@ -31,13 +31,13 @@ implement_args = ["--permission-mode", "acceptEdits"]  # run_ticket.py 當 imple
 
 [agents.codex]
 family     = "openai"
-cmd        = ["codex", "exec", "--ephemeral", "--model", "gpt-6.3-astra", "-"]
+cmd        = ["codex", "exec", "--json", "--ephemeral", "--model", "gpt-6.3-astra", "-"]
 implement_args = ["--sandbox", "workspace-write"]
 prompt_via = "stdin"
 
 [agents.codex_review]
 family     = "openai"
-cmd        = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+cmd        = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
               "--model", "gpt-6.3-astra", "-c", 'model_reasoning_effort="low"', "-"]
 prompt_via = "stdin"
 
