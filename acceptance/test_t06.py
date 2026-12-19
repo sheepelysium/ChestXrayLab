@@ -410,6 +410,10 @@ def test_c4_zero_valid_draws_preserve_original_estimates(monkeypatch):
         [0.9, 0.2], [1, 0], ['P1', 'P2'], threshold=0.5, draws=1,
     )
     monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['P1', 'P2']
+    _assert_count(kwargs['draws'], 1)
     assert isinstance(result, dict)
     _assert_group(
         result['tube'], images=1, patients=1, tp=1, fn=0,
@@ -1289,3 +1293,54 @@ def test_c5_empty_view_query_rejects_invalid_training_targets(train_targets):
     """驗收標準 5：空查詢仍須先驗證訓練標籤為二維有限的 0/1 矩陣。"""
     with pytest.raises(ValueError):
         view_baseline(['PA', 'AP'], train_targets, [])
+
+
+@pytest.mark.parametrize('trained', ['AP', 'PA'])
+def test_c3_single_training_row_supports_same_view(trained):
+    """驗收標準 3：單筆訓練、單筆查詢也須保留兩欄標籤。"""
+    actual = view_baseline([trained], [[1, 0]], [trained])
+    assert isinstance(actual, np.ndarray)
+    assert actual.shape == (1, 2)
+    np.testing.assert_array_equal(actual, [[1, 0]])
+
+
+@pytest.mark.parametrize(('trained', 'absent'), [('AP', 'PA'), ('PA', 'AP')])
+@pytest.mark.parametrize('query', ['absent', 'first', 'last'])
+def test_c3_multiple_training_rows_do_not_supply_absent_view(trained, absent, query):
+    """驗收標準 3：相同的兩筆合法訓練資料只可查詢實際出現的拍攝方式。"""
+    train_views = [trained, trained]
+    labels = [[1, 0], [0, 1]]
+    views = {'absent': [absent], 'first': [absent, trained], 'last': [trained, absent]}
+    with pytest.raises(ValueError):
+        view_baseline(train_views, labels, views[query])
+    actual = view_baseline(train_views, labels, [trained])
+    assert isinstance(actual, np.ndarray)
+    assert actual.shape == (1, 2)
+    np.testing.assert_array_equal(actual, [[0.5, 0.5]])
+
+
+@pytest.mark.parametrize('views', [[], ['PA'], ['AP'], ['PA', 'AP']])
+def test_c3_zero_rows_rejected_before_query_lookup(views):
+    """驗收標準 3：查詢有無資料均先辨識相同的零列訓練矩陣錯誤。"""
+    with pytest.raises(ValueError, match='empty train_targets'):
+        view_baseline([], np.empty((0, 2)), views)
+
+
+def test_c4_one_real_draw_with_disjoint_patients(monkeypatch):
+    """驗收標準 4：兩人以種子 42 共同重抽一次，兩組與差值都只有一個有效值。"""
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall([0.9, 0.2], [1, 0], ['P1', 'P2'], threshold=0.5, draws=1)
+    _assert_t06_patient_draws(monitor, consumed, ['P1', 'P2'], [[0, 1]])
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 0)
+    _assert_group(
+        result['tube'], images=1, patients=1, tp=1, fn=0,
+        recall=1, interval=[1, 1], valid=1,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[0, 0], valid=1,
+    )
+    _assert_estimate(result['difference'], 1)
+    _assert_count(result['valid'], 1)
+    _assert_interval(result['interval'], [1, 1])
