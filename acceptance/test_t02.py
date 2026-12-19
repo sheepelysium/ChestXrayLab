@@ -37,6 +37,10 @@ def build_loss(monkeypatch):
         (io, 'open_code'),
         (io, 'FileIO'),
         (os, 'open'),
+        (os, 'fdopen'),
+        (os, 'read'),
+        (sys.modules[os.name], 'open'),
+        (sys.modules[os.name], 'read'),
         (Path, 'open'),
         (Path, 'read_text'),
         (Path, 'read_bytes'),
@@ -939,6 +943,10 @@ def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, inv
             build_loss(supplied, weighted=weighted)
 
     entries = [(_io, 'open_code'), (io, 'open_code'), (_io, 'open'), (_io, 'FileIO'), (torch.autograd, 'grad')]
+    entries.extend([
+        (os, 'open'), (os, 'fdopen'), (os, 'read'),
+        (sys.modules[os.name], 'open'), (sys.modules[os.name], 'read'),
+    ])
     entries.extend(
         (cls, 'step') for cls in vars(torch.optim).values()
         if isinstance(cls, type) and cls is not torch.optim.Optimizer
@@ -977,3 +985,58 @@ def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, inv
             assert isinstance(caught.value.__context__, ValueError)
         else:
             assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c4_native_open_recorded_after_factory_catches_guard(build_loss, monkeypatch, weighted):
+    """驗收標準 4：兩模式即使工廠捕捉平台原生 open 的監控例外並正常回傳，仍須阻擋且記錄呼叫。"""
+    import os
+
+    targets = torch.tensor([[1.0, 0.0]] + [[0.0, 1.0]] * 5)
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=weighted)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (2,)
+        torch.testing.assert_close(weight, weight.new_tensor([5.0, 0.2]))
+    else:
+        assert criterion.pos_weight is None
+        _assert_unweighted_zero_logits(criterion, targets)
+    _assert_targets_unchanged(targets, original)
+
+    native = sys.modules[os.name]
+    entry = f'{native.__name__}.open'
+    losses = sys.modules['chestxraylab.losses']
+    escaped = []
+    blocked = []
+    returned = []
+
+    def harmless(*args, **kwargs):
+        escaped.append(entry)
+
+    def probe(train_targets, *, weighted):
+        try:
+            sys.modules[os.name].open('synthetic-targets.bin', os.O_RDONLY)
+        except pytest.fail.Exception as exc:
+            blocked.append(str(exc))
+        returned.append(weighted)
+        return criterion
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native, 'open', harmless)
+        patch.setattr(losses, 'build_loss', probe)
+        with pytest.raises(AssertionError) as caught:
+            build_loss(targets, weighted=weighted)
+
+    assert escaped == []
+    assert returned == [weighted]
+    assert len(blocked) == 1
+    assert entry in blocked[0]
+    assert entry in str(caught.value)
+    assert caught.value.__context__ is None
