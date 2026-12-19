@@ -1,344 +1,28 @@
+import builtins
+import importlib
+import io
 import math
+import os
+import socket
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
 
 import pytest
 import torch
 
-from chestxraylab.losses import build_loss
 
-
-@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
-@pytest.mark.parametrize(
-    ('values', 'expected_weights', 'device'),
-    [
-        pytest.param(
-            [[1, 0], [0, 1], [0, 1], [0, 1]],
-            [3.0, 1.0 / 3.0],
-            'cpu',
-            id='two-classes',
-        ),
-        pytest.param(
-            [[1, 1, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]],
-            [3.0, 1.0, 1.0 / 3.0],
-            'cpu',
-            id='three-classes',
-        ),
-        pytest.param([[0], [1]], [1.0], 'cpu', id='single-class'),
-        pytest.param(
-            [[1, 1], [0, 0], [0, 1]],
-            [2.0, 0.5],
-            'cpu',
-            id='three-rows',
-        ),
-        pytest.param(
-            [[1, 0], [1, 1], [0, 0]],
-            [0.5, 2.0],
-            'cpu',
-            id='three-rows-reversed-ratios',
-        ),
-    ]
-    + (
-        [
-            pytest.param(
-                [[1, 0], [0, 1], [0, 1]],
-                [2.0, 0.5],
-                'cuda:0',
-                id='cuda-three-rows',
-            )
-        ]
-        if torch.cuda.is_available()
-        else []
-    ),
-)
-def test_c1_weighted_pos_weight(dtype, values, expected_weights, device):
-    """驗收標準 1：整數與浮點標籤均能建立同裝置的浮點正類權重向量，且輸入不變。"""
-    targets = torch.tensor(values, dtype=dtype, device=device)
-    original = targets.clone()
-
-    criterion = build_loss(targets, weighted=True)
-
-    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
-    assert criterion.reduction == 'mean'
-    weight = criterion.pos_weight
-    assert isinstance(weight, torch.Tensor)
-    assert weight.is_floating_point()
-    assert weight.device == targets.device
-    assert weight.device == torch.device(device)
-    assert weight.shape == (len(expected_weights),)
-    expected = torch.tensor(expected_weights, dtype=weight.dtype, device=targets.device)
-    torch.testing.assert_close(weight, expected)
-    assert targets.dtype == original.dtype
-    assert targets.device == original.device
-    assert targets.shape == original.shape
-    assert torch.equal(targets, original)
-
-
-@pytest.mark.parametrize(
-    ('weighted', 'expected_gradient'),
-    [
-        (True, [-3.0 / 16.0, 1.0 / 16.0]),
-        (False, [-1.0 / 16.0, 1.0 / 16.0]),
-    ],
-)
-def test_c2_mean_loss_and_backward(weighted, expected_gradient):
-    """驗收標準 2：兩種模式的零 logits 平均損失均為 ln(2)，且反向傳播的首列梯度正確。"""
-    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1]], dtype=torch.float32)
-    original = targets.clone()
-    logits = torch.zeros((4, 2), dtype=torch.float32, requires_grad=True)
-
-    criterion = build_loss(targets, weighted=weighted)
-
-    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
-    assert criterion.reduction == 'mean'
-    if not weighted:
-        assert criterion.pos_weight is None
-
-    loss = criterion(logits, targets)
-    assert isinstance(loss, torch.Tensor)
-    assert loss.is_floating_point()
-    assert loss.shape == ()
-    assert loss.item() == pytest.approx(math.log(2.0))
-    assert loss.requires_grad
-
-    loss.backward()
-    assert isinstance(logits.grad, torch.Tensor)
-    torch.testing.assert_close(
-        logits.grad[0], torch.tensor(expected_gradient, dtype=logits.dtype)
-    )
-    assert targets.dtype == original.dtype
-    assert targets.device == original.device
-    assert torch.equal(targets, original)
-
-
-def test_c2_unweighted_nonzero_logits():
-    """驗收標準 2：無權重模式直接使用正負非零 logits 計算標準平均 BCE。"""
-    targets = torch.tensor([[1.0, 0.0], [0.0, 1.0]], dtype=torch.float32)
-    original = targets.clone()
-    logits = torch.tensor([[2.0, -2.0], [-2.0, 2.0]], dtype=torch.float32)
-
-    criterion = build_loss(targets, weighted=False)
-
-    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
-    assert criterion.reduction == 'mean'
-    assert criterion.pos_weight is None
-
-    loss = criterion(logits, targets)
-    assert isinstance(loss, torch.Tensor)
-    assert loss.is_floating_point()
-    assert loss.shape == ()
-    assert loss.item() == pytest.approx(math.log1p(math.exp(-2.0)))
-    _assert_targets_unchanged(targets, original)
-
-
-def test_c2_weighted_nonzero_logits():
-    """驗收標準 2：加權模式直接使用非零 logits，按正類權重計算平均 BCE。"""
-    targets = torch.tensor([[1.0], [0.0], [0.0]], dtype=torch.float32)
-    original = targets.clone()
-    logits = torch.tensor([[2.0], [0.0], [0.0]], dtype=torch.float32)
-
-    criterion = build_loss(targets, weighted=True)
-
-    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
-    assert criterion.reduction == 'mean'
-
-    loss = criterion(logits, targets)
-    assert isinstance(loss, torch.Tensor)
-    assert loss.is_floating_point()
-    assert loss.shape == ()
-    expected = (2.0 * math.log1p(math.exp(-2.0)) + 2.0 * math.log(2.0)) / 3.0
-    assert loss.item() == pytest.approx(expected)
-    _assert_targets_unchanged(targets, original)
-
-
-def _assert_targets_unchanged(targets, original):
-    assert targets.shape == original.shape
-    assert targets.dtype == original.dtype
-    assert targets.device == original.device
-    torch.testing.assert_close(targets, original, rtol=0, atol=0, equal_nan=True)
-
-
-@pytest.mark.parametrize('weighted', [False, True])
-@pytest.mark.parametrize(
-    'targets',
-    [
-        pytest.param(torch.empty((0, 2)), id='empty-rows'),
-        pytest.param(torch.empty((2, 0)), id='empty-columns'),
-        pytest.param(torch.tensor([0, 1]), id='one-dimensional'),
-        pytest.param(torch.tensor([[0, 1], [1, 0], [2, 1]]), id='non-binary-two'),
-        pytest.param(
-            torch.tensor([[0], [1], [2], [0]]),
-            id='non-binary-two-interior-sum',
-        ),
-        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('nan'), 1.0]]), id='nan'),
-        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('inf'), 1.0]]), id='positive-infinity'),
-        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('-inf'), 1.0]]), id='negative-infinity'),
-        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [0.5, 1.0]]), id='non-binary-fraction'),
-        pytest.param(torch.tensor([[0, 1], [1, 0], [-1, 1]]), id='non-binary-negative'),
-        pytest.param(
-            torch.tensor([[0], [1], [-1], [1]]),
-            id='non-binary-negative-interior-sum',
-        ),
-        pytest.param(torch.tensor(1), id='scalar'),
-        pytest.param(torch.tensor([[[0, 1], [1, 0]]]), id='three-dimensional'),
-    ],
-)
-def test_c3_reject_invalid_targets(weighted, targets):
-    """驗收標準 3：兩種模式均拒絕空矩陣、非二維、非二元及非有限標籤。"""
-    targets = targets.clone()
-    original = targets.clone()
-    with pytest.raises(ValueError):
-        build_loss(targets, weighted=weighted)
-    _assert_targets_unchanged(targets, original)
-
-
-_CONSTANT_COLUMN_CASES = [
-    pytest.param([[1, 0], [0, 0], [1, 0]], id='all-negative-column'),
-    pytest.param([[1, 1], [0, 1], [1, 1]], id='all-positive-column'),
-    pytest.param([[0, 1], [0, 0], [0, 1]], id='all-negative-first-column'),
-    pytest.param([[1, 1], [1, 0], [1, 1]], id='all-positive-first-column'),
-    pytest.param(
-        [[1, 0, 0], [0, 0, 1], [1, 0, 1]],
-        id='all-negative-middle-column',
-    ),
-    pytest.param(
-        [[1, 1, 0], [0, 1, 1], [1, 1, 1]],
-        id='all-positive-middle-column',
-    ),
-]
-
-
-@pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
-def test_c3_weighted_reject_constant_column(values):
-    """驗收標準 3：加權模式遇到任一全陰或全陽欄均拋出 ValueError。"""
-    targets = torch.tensor(values)
-    original = targets.clone()
-    with pytest.raises(ValueError):
-        build_loss(targets, weighted=True)
-    _assert_targets_unchanged(targets, original)
-
-
-@pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
-def test_c3_unweighted_accept_constant_column(values):
-    """驗收標準 3：無權重模式遇到全陰或全陽欄仍可建立標準平均 BCE 損失。"""
-    targets = torch.tensor(values)
-    original = targets.clone()
-    criterion = build_loss(targets, weighted=False)
-
-    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
-    assert criterion.pos_weight is None
-    assert criterion.reduction == 'mean'
-    _assert_targets_unchanged(targets, original)
-
-
-@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
-def test_c1_rare_classes_without_clipping(dtype):
-    """驗收標準 1：罕見正類與罕見負類均保留未裁切的原始比例。"""
-    targets = torch.tensor([[1, 0]] + [[0, 1]] * 9, dtype=dtype)
-    original = targets.clone()
-    criterion = build_loss(targets, weighted=True)
-
-    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
-    assert criterion.reduction == 'mean'
-    weight = criterion.pos_weight
-    assert isinstance(weight, torch.Tensor)
-    assert weight.is_floating_point()
-    assert weight.device == targets.device
-    assert weight.device == torch.device('cpu')
-    assert weight.shape == (2,)
-    expected = torch.tensor([9.0, 1.0 / 9.0], dtype=weight.dtype, device=targets.device)
-    torch.testing.assert_close(weight, expected)
-    _assert_targets_unchanged(targets, original)
-
-
-@pytest.mark.parametrize('weighted', [False, True])
-def test_c2_fourteen_classes_nonzero_logits_and_gradients(weighted):
-    """驗收標準 2：十四欄非零 logits 的平均損失與完整梯度符合未裁切的類別比例。"""
-    positive_counts = [1, 9, 2, 8, 3, 7, 4, 6, 5, 1, 8, 2, 9, 4]
-    ratios = [9.0, 1 / 9, 4.0, 1 / 4, 7 / 3, 3 / 7, 1.5, 2 / 3,
-              1.0, 9.0, 1 / 4, 4.0, 1 / 9, 1.5]
-    values = [
-        [int((row + col) % 10 < count) for col, count in enumerate(positive_counts)]
-        for row in range(10)
-    ]
-    targets = torch.tensor(values, dtype=torch.float32)
-    original = targets.clone()
-    scores = [
-        [(-1.0 if (row + col) % 2 else 1.0) * (1 + (row * 14 + col) % 7) / 4
-         for col in range(14)]
-        for row in range(10)
-    ]
-    logits = torch.tensor(scores, dtype=torch.float32, requires_grad=True)
-    criterion = build_loss(targets, weighted=weighted)
-
-    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
-    assert criterion.reduction == 'mean'
-    if weighted:
-        weight = criterion.pos_weight
-        assert isinstance(weight, torch.Tensor)
-        assert weight.is_floating_point()
-        assert weight.device == targets.device
-        assert weight.shape == (14,)
-        torch.testing.assert_close(
-            weight, torch.tensor(ratios, dtype=weight.dtype, device=targets.device)
-        )
-    else:
-        assert criterion.pos_weight is None
-    _assert_targets_unchanged(targets, original)
-
-    terms = []
-    gradients = []
-    for labels, row_scores in zip(values, scores):
-        row_gradients = []
-        for col, (label, score) in enumerate(zip(labels, row_scores)):
-            factor = ratios[col] if weighted and label else 1.0
-            sign = -1.0 if label else 1.0
-            terms.append(factor * math.log1p(math.exp(sign * score)))
-            derivative = sign * factor / (1.0 + math.exp(-sign * score))
-            row_gradients.append(derivative / 140)
-        gradients.append(row_gradients)
-
-    loss = criterion(logits, targets)
-    assert isinstance(loss, torch.Tensor)
-    assert loss.is_floating_point()
-    assert loss.shape == ()
-    assert loss.requires_grad
-    assert loss.item() == pytest.approx(math.fsum(terms) / 140, rel=1e-6)
-    loss.backward()
-    assert isinstance(logits.grad, torch.Tensor)
-    assert logits.grad.shape == (10, 14)
-    torch.testing.assert_close(
-        logits.grad, torch.tensor(gradients, dtype=logits.dtype), rtol=1e-5, atol=1e-8
-    )
-    _assert_targets_unchanged(targets, original)
-
-
-@pytest.mark.parametrize('weighted', [False, True])
-def test_c4_build_loss_uses_only_supplied_targets(monkeypatch, weighted):
-    """驗收標準 4：兩模式只使用傳入標籤，禁止讀檔、載入資料或模型、下載權重及訓練。"""
-    import builtins
-    import io
-    import os
-    import socket
-    import subprocess
-    import urllib.request
-    from pathlib import Path
-
+@pytest.fixture
+def build_loss(monkeypatch):
+    """分別監控正式模組首次載入與每次工廠呼叫，包括例外路徑。"""
     import huggingface_hub
     import numpy as np
     import pandas as pd
     from PIL import Image
 
-    from chestxraylab import data, dataset, losses, models, split, train, train_step
-
-    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1]])
-    original = targets.clone()
-    calls = []
-
-    def forbidden(name):
-        def reject(*args, **kwargs):
-            calls.append(name)
-            pytest.fail(f'build_loss 呼叫了禁止的操作：{name}')
-
-        return reject
+    import chestxraylab
+    from chestxraylab import data, dataset, models, split, train, train_step
 
     guards = [
         (builtins, 'open'),
@@ -392,10 +76,20 @@ def test_c4_build_loss_uses_only_supplied_targets(monkeypatch, weighted):
     if hasattr(train, 'train_step'):
         guards.append((train, 'train_step'))
 
-    # 先取得原始物件，才能同時攔截 losses 模組內提前匯入的別名。
     originals = [(owner, name, getattr(owner, name)) for owner, name in guards]
-    aliases = list(vars(losses).items())
-    with monkeypatch.context() as patch:
+    import_calls = []
+    calls = []
+    active_calls = import_calls
+
+    def forbidden(name):
+        def reject(*args, **kwargs):
+            active_calls.append(name)
+            pytest.fail(f'losses 呼叫了禁止的操作：{name}')
+
+        return reject
+
+    def install_guards(patch, losses=None):
+        aliases = [] if losses is None else list(vars(losses).items())
         for owner, name, dependency in originals:
             blocker = forbidden(f'{owner.__name__}.{name}')
             patch.setattr(owner, name, blocker)
@@ -407,11 +101,376 @@ def test_c4_build_loss_uses_only_supplied_targets(monkeypatch, weighted):
                     and getattr(value, '__func__', None) is dependency.__func__
                 ):
                     patch.setattr(losses, alias, blocker)
-        criterion = build_loss(targets, weighted=weighted)
 
-    assert calls == []
+    # 隔離既有快取，結束後還原其他測試原先持有的模組及套件屬性。
+    module_name = 'chestxraylab.losses'
+    missing = object()
+    previous_module = sys.modules.pop(module_name, missing)
+    previous_attribute = vars(chestxraylab).pop('losses', missing)
+    try:
+        # 保留 Python 的正常模組載入機制，不攔截 importlib 使用的 open_code。
+        try:
+            with monkeypatch.context() as patch:
+                install_guards(patch)
+                losses = importlib.import_module(module_name)
+        finally:
+            assert import_calls == []
+
+        active_calls = calls
+
+        def guarded_build_loss(train_targets, *, weighted):
+            calls.clear()
+            try:
+                with monkeypatch.context() as patch:
+                    install_guards(patch, losses)
+                    return losses.build_loss(train_targets, weighted=weighted)
+            finally:
+                assert calls == []
+
+        yield guarded_build_loss
+    finally:
+        sys.modules.pop(module_name, None)
+        vars(chestxraylab).pop('losses', None)
+        if previous_module is not missing:
+            sys.modules[module_name] = previous_module
+        if previous_attribute is not missing:
+            vars(chestxraylab)['losses'] = previous_attribute
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+@pytest.mark.parametrize(
+    ('values', 'expected_weights', 'device'),
+    [
+        pytest.param(
+            [[1, 0], [0, 1], [0, 1], [0, 1]],
+            [3.0, 1.0 / 3.0],
+            'cpu',
+            id='two-classes',
+        ),
+        pytest.param(
+            [[1, 1, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]],
+            [3.0, 1.0, 1.0 / 3.0],
+            'cpu',
+            id='three-classes',
+        ),
+        pytest.param([[0], [1]], [1.0], 'cpu', id='single-class'),
+        pytest.param(
+            [[1, 1], [0, 0], [0, 1]],
+            [2.0, 0.5],
+            'cpu',
+            id='three-rows',
+        ),
+        pytest.param(
+            [[1, 0], [1, 1], [0, 0]],
+            [0.5, 2.0],
+            'cpu',
+            id='three-rows-reversed-ratios',
+        ),
+    ]
+    + (
+        [
+            pytest.param(
+                [[1, 0], [0, 1], [0, 1]],
+                [2.0, 0.5],
+                'cuda:0',
+                id='cuda-three-rows',
+            )
+        ]
+        if torch.cuda.is_available()
+        else []
+    ),
+)
+def test_c1_weighted_pos_weight(build_loss, dtype, values, expected_weights, device):
+    """驗收標準 1：整數與浮點標籤均能建立同裝置的浮點正類權重向量，且輸入不變。"""
+    targets = torch.tensor(values, dtype=dtype, device=device)
+    original = targets.clone()
+
+    criterion = build_loss(targets, weighted=True)
+
     assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
     assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    weight = criterion.pos_weight
+    assert isinstance(weight, torch.Tensor)
+    assert weight.is_floating_point()
+    assert weight.device == targets.device
+    assert weight.device == torch.device(device)
+    assert weight.shape == (len(expected_weights),)
+    expected = torch.tensor(expected_weights, dtype=weight.dtype, device=targets.device)
+    torch.testing.assert_close(weight, expected)
+    assert targets.dtype == original.dtype
+    assert targets.device == original.device
+    assert targets.shape == original.shape
+    assert torch.equal(targets, original)
+
+
+@pytest.mark.parametrize(
+    ('weighted', 'expected_gradient'),
+    [
+        (True, [-3.0 / 16.0, 1.0 / 16.0]),
+        (False, [-1.0 / 16.0, 1.0 / 16.0]),
+    ],
+)
+def test_c2_mean_loss_and_backward(build_loss, weighted, expected_gradient):
+    """驗收標準 2：兩種模式的零 logits 平均損失均為 ln(2)，且反向傳播的首列梯度正確。"""
+    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1]], dtype=torch.float32)
+    original = targets.clone()
+    logits = torch.zeros((4, 2), dtype=torch.float32, requires_grad=True)
+
+    criterion = build_loss(targets, weighted=weighted)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if not weighted:
+        assert criterion.pos_weight is None
+
+    loss = criterion(logits, targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.item() == pytest.approx(math.log(2.0))
+    assert loss.requires_grad
+
+    loss.backward()
+    assert isinstance(logits.grad, torch.Tensor)
+    torch.testing.assert_close(
+        logits.grad[0], torch.tensor(expected_gradient, dtype=logits.dtype)
+    )
+    assert targets.dtype == original.dtype
+    assert targets.device == original.device
+    assert torch.equal(targets, original)
+
+
+def test_c2_unweighted_nonzero_logits(build_loss):
+    """驗收標準 2：無權重模式直接使用正負非零 logits 計算標準平均 BCE。"""
+    targets = torch.tensor([[1.0, 0.0], [0.0, 1.0]], dtype=torch.float32)
+    original = targets.clone()
+    logits = torch.tensor([[2.0, -2.0], [-2.0, 2.0]], dtype=torch.float32)
+
+    criterion = build_loss(targets, weighted=False)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    assert criterion.pos_weight is None
+
+    loss = criterion(logits, targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.item() == pytest.approx(math.log1p(math.exp(-2.0)))
+    _assert_targets_unchanged(targets, original)
+
+
+def test_c2_weighted_nonzero_logits(build_loss):
+    """驗收標準 2：加權模式直接使用非零 logits，按正類權重計算平均 BCE。"""
+    targets = torch.tensor([[1.0], [0.0], [0.0]], dtype=torch.float32)
+    original = targets.clone()
+    logits = torch.tensor([[2.0], [0.0], [0.0]], dtype=torch.float32)
+
+    criterion = build_loss(targets, weighted=True)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+
+    loss = criterion(logits, targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    expected = (2.0 * math.log1p(math.exp(-2.0)) + 2.0 * math.log(2.0)) / 3.0
+    assert loss.item() == pytest.approx(expected)
+    _assert_targets_unchanged(targets, original)
+
+
+def _assert_targets_unchanged(targets, original):
+    assert targets.shape == original.shape
+    assert targets.dtype == original.dtype
+    assert targets.device == original.device
+    torch.testing.assert_close(targets, original, rtol=0, atol=0, equal_nan=True)
+
+
+def _assert_unweighted_zero_logits(criterion, targets):
+    float_targets = targets.to(dtype=torch.float32)
+    logits = torch.zeros_like(float_targets)
+    loss = criterion(logits, float_targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.item() == pytest.approx(math.log(2.0))
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+@pytest.mark.parametrize(
+    'targets',
+    [
+        pytest.param(torch.empty((0, 2)), id='empty-rows'),
+        pytest.param(torch.empty((2, 0)), id='empty-columns'),
+        pytest.param(torch.tensor([0, 1]), id='one-dimensional'),
+        pytest.param(torch.tensor([[0, 1], [1, 0], [2, 1]]), id='non-binary-two'),
+        pytest.param(
+            torch.tensor([[0], [1], [2], [0]]),
+            id='non-binary-two-interior-sum',
+        ),
+        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('nan'), 1.0]]), id='nan'),
+        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('inf'), 1.0]]), id='positive-infinity'),
+        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('-inf'), 1.0]]), id='negative-infinity'),
+        pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [0.5, 1.0]]), id='non-binary-fraction'),
+        pytest.param(torch.tensor([[0.0], [1.0], [0.5]]), id='non-binary-fraction-single-column'),
+        pytest.param(torch.tensor([[0, 1], [1, 0], [-1, 1]]), id='non-binary-negative'),
+        pytest.param(
+            torch.tensor([[0], [1], [-1], [1]]),
+            id='non-binary-negative-interior-sum',
+        ),
+        pytest.param(torch.tensor(1), id='scalar'),
+        pytest.param(torch.tensor([[[0, 1], [1, 0]]]), id='three-dimensional'),
+    ],
+)
+def test_c3_reject_invalid_targets(build_loss, weighted, targets):
+    """驗收標準 3：兩種模式均拒絕空矩陣、非二維、非二元及非有限標籤。"""
+    targets = targets.clone()
+    original = targets.clone()
+    with pytest.raises(ValueError):
+        build_loss(targets, weighted=weighted)
+    _assert_targets_unchanged(targets, original)
+
+
+_CONSTANT_COLUMN_CASES = [
+    pytest.param([[1, 0], [0, 0], [1, 0]], id='all-negative-column'),
+    pytest.param([[1, 1], [0, 1], [1, 1]], id='all-positive-column'),
+    pytest.param([[0, 1], [0, 0], [0, 1]], id='all-negative-first-column'),
+    pytest.param([[1, 1], [1, 0], [1, 1]], id='all-positive-first-column'),
+    pytest.param(
+        [[1, 0, 0], [0, 0, 1], [1, 0, 1]],
+        id='all-negative-middle-column',
+    ),
+    pytest.param(
+        [[1, 1, 0], [0, 1, 1], [1, 1, 1]],
+        id='all-positive-middle-column',
+    ),
+]
+
+
+@pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
+def test_c3_weighted_reject_constant_column(build_loss, values):
+    """驗收標準 3：加權模式遇到任一全陰或全陽欄均拋出 ValueError。"""
+    targets = torch.tensor(values)
+    original = targets.clone()
+    with pytest.raises(ValueError):
+        build_loss(targets, weighted=True)
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
+def test_c3_unweighted_accept_constant_column(build_loss, values):
+    """驗收標準 3：無權重模式遇到全陰或全陽欄仍可建立標準平均 BCE 損失。"""
+    targets = torch.tensor(values)
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=False)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.pos_weight is None
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    _assert_unweighted_zero_logits(criterion, targets)
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+def test_c1_rare_classes_without_clipping(build_loss, dtype):
+    """驗收標準 1：罕見正類與罕見負類均保留未裁切的原始比例。"""
+    targets = torch.tensor([[1, 0]] + [[0, 1]] * 9, dtype=dtype)
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=True)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    weight = criterion.pos_weight
+    assert isinstance(weight, torch.Tensor)
+    assert weight.is_floating_point()
+    assert weight.device == targets.device
+    assert weight.device == torch.device('cpu')
+    assert weight.shape == (2,)
+    expected = torch.tensor([9.0, 1.0 / 9.0], dtype=weight.dtype, device=targets.device)
+    torch.testing.assert_close(weight, expected)
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c2_fourteen_classes_nonzero_logits_and_gradients(build_loss, weighted):
+    """驗收標準 2：十四欄非零 logits 的平均損失與完整梯度符合未裁切的類別比例。"""
+    positive_counts = [1, 9, 2, 8, 3, 7, 4, 6, 5, 1, 8, 2, 9, 4]
+    ratios = [9.0, 1 / 9, 4.0, 1 / 4, 7 / 3, 3 / 7, 1.5, 2 / 3,
+              1.0, 9.0, 1 / 4, 4.0, 1 / 9, 1.5]
+    values = [
+        [int((row + col) % 10 < count) for col, count in enumerate(positive_counts)]
+        for row in range(10)
+    ]
+    targets = torch.tensor(values, dtype=torch.float32)
+    original = targets.clone()
+    scores = [
+        [(-1.0 if (row + col) % 2 else 1.0) * (1 + (row * 14 + col) % 7) / 4
+         for col in range(14)]
+        for row in range(10)
+    ]
+    logits = torch.tensor(scores, dtype=torch.float32, requires_grad=True)
+    criterion = build_loss(targets, weighted=weighted)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (14,)
+        torch.testing.assert_close(
+            weight, torch.tensor(ratios, dtype=weight.dtype, device=targets.device)
+        )
+    else:
+        assert criterion.pos_weight is None
+    _assert_targets_unchanged(targets, original)
+
+    terms = []
+    gradients = []
+    for labels, row_scores in zip(values, scores):
+        row_gradients = []
+        for col, (label, score) in enumerate(zip(labels, row_scores)):
+            factor = ratios[col] if weighted and label else 1.0
+            sign = -1.0 if label else 1.0
+            terms.append(factor * math.log1p(math.exp(sign * score)))
+            derivative = sign * factor / (1.0 + math.exp(-sign * score))
+            row_gradients.append(derivative / 140)
+        gradients.append(row_gradients)
+
+    loss = criterion(logits, targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.requires_grad
+    assert loss.item() == pytest.approx(math.fsum(terms) / 140, rel=1e-6)
+    loss.backward()
+    assert isinstance(logits.grad, torch.Tensor)
+    assert logits.grad.shape == (10, 14)
+    torch.testing.assert_close(
+        logits.grad, torch.tensor(gradients, dtype=logits.dtype), rtol=1e-5, atol=1e-8
+    )
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c4_build_loss_uses_only_supplied_targets(build_loss, weighted):
+    """驗收標準 4：兩模式只使用傳入標籤，禁止讀檔、載入資料或模型、下載權重及訓練。"""
+    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1]])
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=weighted)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
     if weighted:
         weight = criterion.pos_weight
         assert isinstance(weight, torch.Tensor)
@@ -422,4 +481,5 @@ def test_c4_build_loss_uses_only_supplied_targets(monkeypatch, weighted):
         torch.testing.assert_close(weight, expected)
     else:
         assert criterion.pos_weight is None
+        _assert_unweighted_zero_logits(criterion, targets)
     _assert_targets_unchanged(targets, original)
