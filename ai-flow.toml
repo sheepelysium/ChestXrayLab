@@ -38,7 +38,7 @@ prompt_via = "stdin"
 [agents.codex_review]
 family     = "openai"
 cmd        = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
-              "--model", "gpt-6.3-astra", "-c", 'model_reasoning_effort="low"', "-"]
+              "--model", "gpt-6.3-astra", "-c", 'model_reasoning_effort="low"', "--output-schema", "{schema}", "-"]
 prompt_via = "stdin"
 
 [agents.gemini]

@@ -252,3 +252,22 @@ def test_stale_reply_never_rewrites(tmp_path, monkeypatch):
         writer.repair("T01", "## Ticket", "tests.py", {}, [1], review("blocker"))
     assert calls == ["prompts/acceptance_patch.schema.json"]
     assert target.read_text(encoding="utf8") == OLD
+
+
+def test_codex_strict_schema_is_temporary(monkeypatch):
+    from run_agent import build_command
+    cfg = _flow.load_config()
+    cmd = cfg["agents"]["codex_review"]["cmd"]
+    assert "--output-schema" not in build_command(cmd, "probe", None)
+    original = _flow.ROOT / "prompts/spec_check.schema.json"
+    before = original.read_bytes()
+    def fake(args, **kwargs):
+        schema = Path(args[args.index("--schema") + 1])
+        assert schema != original
+        issue = json.loads(schema.read_text(encoding="utf-8"))["properties"]["issues"]["items"]
+        assert set(issue["required"]) == set(issue["properties"])
+        return _flow.subprocess.CompletedProcess(args, 0, stdout='{"ok":true}')
+    monkeypatch.setattr(_flow, "load_config", lambda: cfg)
+    monkeypatch.setattr(_flow.subprocess, "run", fake)
+    assert _flow.ask_agent("verifier", "test", "prompts/spec_check.schema.json") == {"ok": True}
+    assert original.read_bytes() == before

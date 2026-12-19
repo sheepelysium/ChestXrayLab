@@ -346,6 +346,15 @@ def ask_agent(role, prompt, schema, cwd=None):
     prompt += ("\n\n## 輸出格式\n\n只輸出一份符合以下 JSON Schema 的 JSON，不要有其他文字。\n\n"
                f"```json\n{schema_file.read_text(encoding='utf-8').strip()}\n```\n")
     with tempfile.TemporaryDirectory() as tmp:
+        # Codex 結構化輸出要求所有屬性都列入 required。僅收緊新回覆，
+        # 已存在的審查紀錄仍按原始 schema 讀取。
+        if schema_file.name == "spec_check.schema.json" and load_config().get("handoff", {}).get("gpt_only"):
+            strict = json.loads(schema_file.read_text(encoding="utf-8"))
+            issue = strict["properties"]["issues"]["items"]
+            issue["required"] = list(issue["properties"])
+            schema_file = Path(tmp) / schema_file.name
+            schema_file.write_text(json.dumps(strict, ensure_ascii=False), encoding="utf-8")
+            prompt += "\n每個問題均須附非空的 id，同一問題沿用原 id。\n"
         prompt_file = Path(tmp) / "prompt.md"
         prompt_file.write_text(prompt, encoding="utf-8")
         cmd = [sys.executable, str(ROOT / "scripts" / "run_agent.py"), role, str(prompt_file),
