@@ -227,3 +227,199 @@ def test_c3_unweighted_accept_constant_column(values):
     assert criterion.pos_weight is None
     assert criterion.reduction == 'mean'
     _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+def test_c1_rare_classes_without_clipping(dtype):
+    """驗收標準 1：罕見正類與罕見負類均保留未裁切的原始比例。"""
+    targets = torch.tensor([[1, 0]] + [[0, 1]] * 9, dtype=dtype)
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=True)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    weight = criterion.pos_weight
+    assert isinstance(weight, torch.Tensor)
+    assert weight.is_floating_point()
+    assert weight.device == targets.device
+    assert weight.device == torch.device('cpu')
+    assert weight.shape == (2,)
+    expected = torch.tensor([9.0, 1.0 / 9.0], dtype=weight.dtype, device=targets.device)
+    torch.testing.assert_close(weight, expected)
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c2_fourteen_classes_nonzero_logits_and_gradients(weighted):
+    """驗收標準 2：十四欄非零 logits 的平均損失與完整梯度符合未裁切的類別比例。"""
+    positive_counts = [1, 9, 2, 8, 3, 7, 4, 6, 5, 1, 8, 2, 9, 4]
+    ratios = [9.0, 1 / 9, 4.0, 1 / 4, 7 / 3, 3 / 7, 1.5, 2 / 3,
+              1.0, 9.0, 1 / 4, 4.0, 1 / 9, 1.5]
+    values = [
+        [int((row + col) % 10 < count) for col, count in enumerate(positive_counts)]
+        for row in range(10)
+    ]
+    targets = torch.tensor(values, dtype=torch.float32)
+    original = targets.clone()
+    scores = [
+        [(-1.0 if (row + col) % 2 else 1.0) * (1 + (row * 14 + col) % 7) / 4
+         for col in range(14)]
+        for row in range(10)
+    ]
+    logits = torch.tensor(scores, dtype=torch.float32, requires_grad=True)
+    criterion = build_loss(targets, weighted=weighted)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (14,)
+        torch.testing.assert_close(
+            weight, torch.tensor(ratios, dtype=weight.dtype, device=targets.device)
+        )
+    else:
+        assert criterion.pos_weight is None
+    _assert_targets_unchanged(targets, original)
+
+    terms = []
+    gradients = []
+    for labels, row_scores in zip(values, scores):
+        row_gradients = []
+        for col, (label, score) in enumerate(zip(labels, row_scores)):
+            factor = ratios[col] if weighted and label else 1.0
+            sign = -1.0 if label else 1.0
+            terms.append(factor * math.log1p(math.exp(sign * score)))
+            derivative = sign * factor / (1.0 + math.exp(-sign * score))
+            row_gradients.append(derivative / 140)
+        gradients.append(row_gradients)
+
+    loss = criterion(logits, targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.requires_grad
+    assert loss.item() == pytest.approx(math.fsum(terms) / 140, rel=1e-6)
+    loss.backward()
+    assert isinstance(logits.grad, torch.Tensor)
+    assert logits.grad.shape == (10, 14)
+    torch.testing.assert_close(
+        logits.grad, torch.tensor(gradients, dtype=logits.dtype), rtol=1e-5, atol=1e-8
+    )
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c4_build_loss_uses_only_supplied_targets(monkeypatch, weighted):
+    """驗收標準 4：兩模式只使用傳入標籤，禁止讀檔、載入資料或模型、下載權重及訓練。"""
+    import builtins
+    import io
+    import os
+    import socket
+    import subprocess
+    import urllib.request
+    from pathlib import Path
+
+    import huggingface_hub
+    import numpy as np
+    import pandas as pd
+    from PIL import Image
+
+    from chestxraylab import data, dataset, losses, models, split, train, train_step
+
+    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1], [0, 1], [0, 1]])
+    original = targets.clone()
+    calls = []
+
+    def forbidden(name):
+        def reject(*args, **kwargs):
+            calls.append(name)
+            pytest.fail(f'build_loss 呼叫了禁止的操作：{name}')
+
+        return reject
+
+    guards = [
+        (builtins, 'open'),
+        (io, 'open'),
+        (os, 'open'),
+        (Path, 'open'),
+        (Path, 'read_text'),
+        (Path, 'read_bytes'),
+        (pd, 'read_csv'),
+        (pd, 'read_parquet'),
+        (pd, 'read_pickle'),
+        (np, 'load'),
+        (np, 'fromfile'),
+        (Image, 'open'),
+        (data, 'load_metadata'),
+        (data, 'load_official_lists'),
+        (data, 'load_bboxes'),
+        (data, 'load_drain_annotations'),
+        (split, 'load_split'),
+        (dataset, 'load_split_frame'),
+        (dataset.ChestXrayDataset, '__init__'),
+        (torch.utils.data.DataLoader, '__init__'),
+        (torch, 'load'),
+        (torch.serialization, 'load'),
+        (torch.jit, 'load'),
+        (torch.nn.Module, 'load_state_dict'),
+        (models, 'build_linear_probe'),
+        (models, 'load_normalization'),
+        (models.ChestXrayClassifier, '__init__'),
+        (models.AutoModel, 'from_pretrained'),
+        (models.AutoImageProcessor, 'from_pretrained'),
+        (torch.hub, 'load'),
+        (torch.hub, 'load_state_dict_from_url'),
+        (torch.hub, 'download_url_to_file'),
+        (huggingface_hub, 'hf_hub_download'),
+        (huggingface_hub, 'snapshot_download'),
+        (urllib.request, 'urlopen'),
+        (urllib.request, 'urlretrieve'),
+        (socket, 'create_connection'),
+        (socket, 'getaddrinfo'),
+        (socket.socket, 'connect'),
+        (socket.socket, 'connect_ex'),
+        (subprocess, 'Popen'),
+        (os, 'system'),
+        (train, 'make_loader'),
+        (train, 'fit'),
+        (train_step, 'train_step'),
+        (torch.Tensor, 'backward'),
+        (torch.autograd, 'backward'),
+    ]
+    if hasattr(train, 'train_step'):
+        guards.append((train, 'train_step'))
+
+    # 先取得原始物件，才能同時攔截 losses 模組內提前匯入的別名。
+    originals = [(owner, name, getattr(owner, name)) for owner, name in guards]
+    aliases = list(vars(losses).items())
+    with monkeypatch.context() as patch:
+        for owner, name, dependency in originals:
+            blocker = forbidden(f'{owner.__name__}.{name}')
+            patch.setattr(owner, name, blocker)
+            for alias, value in aliases:
+                if value is dependency or (
+                    getattr(dependency, '__self__', None) is not None
+                    and getattr(value, '__self__', None) is dependency.__self__
+                    and getattr(dependency, '__func__', None) is not None
+                    and getattr(value, '__func__', None) is dependency.__func__
+                ):
+                    patch.setattr(losses, alias, blocker)
+        criterion = build_loss(targets, weighted=weighted)
+
+    assert calls == []
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (2,)
+        expected = torch.tensor([5.0, 1.0 / 5.0], dtype=weight.dtype, device=targets.device)
+        torch.testing.assert_close(weight, expected)
+    else:
+        assert criterion.pos_weight is None
+    _assert_targets_unchanged(targets, original)
