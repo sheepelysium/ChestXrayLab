@@ -1,3 +1,4 @@
+import _io
 import builtins
 import importlib
 import io
@@ -30,6 +31,10 @@ def build_loss(monkeypatch):
     guards = [
         (builtins, 'open'),
         (io, 'open'),
+        (_io, 'open'),
+        (_io, 'FileIO'),
+        (_io, 'open_code'),
+        (io, 'open_code'),
         (io, 'FileIO'),
         (os, 'open'),
         (Path, 'open'),
@@ -92,7 +97,13 @@ def build_loss(monkeypatch):
         (train_step, 'train_step'),
         (torch.Tensor, 'backward'),
         (torch.autograd, 'backward'),
+        (torch.autograd, 'grad'),
     ]
+    guards.extend(
+        (cls, 'step')
+        for cls in vars(torch.optim).values()
+        if isinstance(cls, type) and issubclass(cls, torch.optim.Optimizer)
+    )
     if hasattr(train, 'train_step'):
         guards.append((train, 'train_step'))
 
@@ -101,8 +112,22 @@ def build_loss(monkeypatch):
     calls = []
     active_calls = import_calls
 
-    def forbidden(name):
+    def forbidden(name, dependency):
         def reject(*args, **kwargs):
+            # 僅放行 CPython 載入模組程式碼的呼叫者，工廠直接呼叫仍會被擋。
+            frame = sys._getframe(1)
+            # CPython 的 open_code 會再經 _io.open，追溯至原始載入器。
+            while frame.f_code is reject.__code__:
+                frame = frame.f_back
+            if (
+                name in {'_io.open', '_io.open_code', 'io.open_code', '_io.FileIO'}
+                and frame.f_globals.get('__name__') in {
+                    'importlib._bootstrap_external', '_frozen_importlib_external'
+                }
+                and frame.f_code.co_name == 'get_data'
+                and args and str(args[0]).endswith(('.py', '.pyc'))
+            ):
+                return dependency(*args, **kwargs)
             active_calls.append(name)
             pytest.fail(f'losses 呼叫了禁止的操作：{name}')
 
@@ -111,7 +136,7 @@ def build_loss(monkeypatch):
     def install_guards(patch, losses=None):
         aliases = [] if losses is None else list(vars(losses).items())
         for owner, name, dependency in originals:
-            blocker = forbidden(f'{owner.__name__}.{name}')
+            blocker = forbidden(f'{owner.__name__}.{name}', dependency)
             patch.setattr(owner, name, blocker)
             for alias, value in aliases:
                 if value is dependency or (
@@ -131,6 +156,7 @@ def build_loss(monkeypatch):
         # 保留 Python 的正常模組載入機制，不攔截 importlib 使用的 open_code。
         try:
             with monkeypatch.context() as patch:
+                patch.setattr(sys, 'dont_write_bytecode', True)
                 install_guards(patch)
                 losses = importlib.import_module(module_name)
         finally:
@@ -377,20 +403,22 @@ _CONSTANT_COLUMN_CASES = [
 ]
 
 
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32, torch.float64])
 @pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
-def test_c3_weighted_reject_constant_column(build_loss, values):
+def test_c3_weighted_reject_constant_column(build_loss, values, dtype):
     """驗收標準 3：加權模式遇到任一全陰或全陽欄均拋出 ValueError。"""
-    targets = torch.tensor(values)
+    targets = torch.tensor(values, dtype=dtype)
     original = targets.clone()
     with pytest.raises(ValueError):
         build_loss(targets, weighted=True)
     _assert_targets_unchanged(targets, original)
 
 
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32, torch.float64])
 @pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
-def test_c3_unweighted_accept_constant_column(build_loss, values):
+def test_c3_unweighted_accept_constant_column(build_loss, values, dtype):
     """驗收標準 3：無權重模式遇到全陰或全陽欄仍可建立標準平均 BCE 損失。"""
-    targets = torch.tensor(values)
+    targets = torch.tensor(values, dtype=dtype)
     original = targets.clone()
     criterion = build_loss(targets, weighted=False)
 
@@ -878,3 +906,74 @@ def test_c3_reject_invalid_label_at_every_position(build_loss, weighted, invalid
         with pytest.raises(ValueError):
             build_loss(targets, weighted=weighted)
         _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+@pytest.mark.parametrize('invalid', [False, True], ids=['return', 'raise-value-error'])
+def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, invalid):
+    """驗收標準 4：兩模式在正常及例外路徑均阻擋並記錄底層讀檔、梯度計算與參數更新。"""
+    import _io
+
+    targets = torch.tensor([[1.0, 0.0]] + [[0.0, 1.0]] * 4)
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=weighted)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (2,)
+        torch.testing.assert_close(weight, weight.new_tensor([4.0, 0.25]))
+    else:
+        assert criterion.pos_weight is None
+        _assert_unweighted_zero_logits(criterion, targets)
+    _assert_targets_unchanged(targets, original)
+
+    losses = sys.modules['chestxraylab.losses']
+    supplied = torch.tensor([[2.0]]) if invalid else targets
+    if invalid:
+        with pytest.raises(ValueError):
+            build_loss(supplied, weighted=weighted)
+
+    entries = [(_io, 'open_code'), (io, 'open_code'), (_io, 'open'), (_io, 'FileIO'), (torch.autograd, 'grad')]
+    entries.extend(
+        (cls, 'step') for cls in vars(torch.optim).values()
+        if isinstance(cls, type) and cls is not torch.optim.Optimizer
+        and issubclass(cls, torch.optim.Optimizer)
+    )
+
+    for owner, name in entries:
+        entry = f'{owner.__name__}.{name}'
+        escaped = []
+        blocked = []
+
+        def harmless(*args, **kwargs):
+            escaped.append(entry)
+
+        def probe(train_targets, *, weighted):
+            try:
+                getattr(owner, name)(object())
+            except pytest.fail.Exception as exc:
+                blocked.append(str(exc))
+            if invalid:
+                raise ValueError('合成標籤無效')
+            return criterion
+
+        with monkeypatch.context() as patch:
+            # 先放無副作用的替身，即使 fixture 漏攔也不會讀檔或更新參數。
+            patch.setattr(owner, name, harmless)
+            patch.setattr(losses, 'build_loss', probe)
+            with pytest.raises(AssertionError) as caught:
+                build_loss(supplied, weighted=weighted)
+
+        assert escaped == [], entry
+        assert len(blocked) == 1, entry
+        assert entry in blocked[0]
+        assert entry in str(caught.value)
+        if invalid:
+            assert isinstance(caught.value.__context__, ValueError)
+        else:
+            assert caught.value.__context__ is None
