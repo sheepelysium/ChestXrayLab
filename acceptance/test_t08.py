@@ -245,3 +245,238 @@ def test_c3_nonpositive_box_size(invalid, prior_hit):
     candidates.append(invalid)
     with pytest.raises(ValueError):
         pointing_game({KEY: np.array([[1.0]])}, {KEY: candidates})
+
+
+_T08_LENGTHS = (1, 2, 3, 5, 7)
+_T08_HIT = (512, 512, 1, 1)
+_T08_MISS = (0, 0, 10, 10)
+_T08_KEYS = (KEY, ('image_a', 'Nodule'), ('image_b', 'Mass'))
+
+
+def _t08_assert_single(heatmap, candidates, hits):
+    actual = pointing_game({KEY: heatmap}, {KEY: candidates})
+    _assert_scores(actual, {'Mass': {'hits': hits, 'count': 1, 'rate': float(hits)}})
+
+
+@pytest.mark.parametrize(
+    ('heatmap', 'box', 'hits'),
+    [
+        (np.array([[0, 0], [0, 9]]), (768, 768, 1, 1), 1),
+        (np.array([[0, 0], [0, 9]]), (512, 512, 1, 1), 0),
+        (np.array([[0, 0], [0, 9]]), (767, 768, 1, 1), 0),
+        (np.array([[0, 0], [0, 9]]), (768, 767, 1, 1), 0),
+        (np.array([[0, 0], [0, 9]]), (769, 768, 1, 1), 0),
+        (np.array([[0, 0], [0, 9]]), (768, 769, 1, 1), 0),
+        (np.array([[1, 2], [3, 4], [5, 9], [6, 7]]), (767, 640, 1, 1), 0),
+        (np.array([[1, 2], [3, 4], [5, 9], [6, 7]]), (768, 639, 1, 1), 0),
+        (np.array([[-5.0, -4.0, -1.0]]), (853.32, 512, 0.02, 1), 1),
+        (np.array([[-5.0, -4.0, -1.0]]), (853, 512, 0.3, 1), 0),
+        (np.array([[-5.0, -4.0, -1.0]]), (853.4, 512, 0.6, 1), 0),
+        (np.array([[9], [0], [0]]), (512, 170.66, 1, 0.01), 1),
+        (np.array([[9], [0], [0]]), (512, 170, 1, 0.6), 0),
+        (np.array([[9], [0], [0]]), (512, 170.7, 1, 0.4), 0),
+        (np.array([[7.0]]), (511, 512, 1, 1), 0),
+        (np.array([[7.0]]), (512, 511, 1, 1), 0),
+        (np.array([[7.0]]), (512.01, 512, 1, 1), 0),
+        (np.array([[7.0]]), (512, 512.01, 1, 1), 0),
+        (np.array([[-8, -2, -2], [-9, -7, -6]]), (512, 256, 1, 1), 1),
+        (np.array([[-8, -2, -2], [-9, -7, -6]]), (853.3, 256, 0.1, 1), 0),
+        (np.array([[0, 9], [1, 9], [2, 3]]), (768, 170.66, 1, 0.01), 1),
+        (np.array([[0, 9], [1, 9], [2, 3]]), (768, 512, 1, 1), 0),
+        (np.array([[-9, -8, -7], [-6, -5, -4], [-1, -3, -2]]),
+         (170.66, 853.33, 0.01, 0.01), 1),
+        (np.array([[-9, -8, -7], [-6, -5, -4], [-1, -3, -2]]),
+         (853.33, 170.66, 0.01, 0.01), 0),
+    ],
+)
+def test_c1_precise_maximum_projection(heatmap, box, hits):
+    """驗收標準 1：核對整數與負值熱力圖的最大位置、並列順序及非整數中心。"""
+    _t08_assert_single(heatmap, [box], hits)
+
+
+@pytest.mark.parametrize(
+    ('box', 'hits'),
+    [
+        ((768, 630, 10, 20), 1),
+        ((758, 640, 20, 10), 1),
+        ((758, 630, 10, 20), 0),
+        ((758, 630, 20, 10), 0),
+        ((768.01, 630, 10, 20), 0),
+        ((758, 640.01, 20, 10), 0),
+        ((758, 630, 10.01, 20), 1),
+        ((758, 630, 20, 10.01), 1),
+        ((758, 630, 9.99, 20), 0),
+        ((758, 630, 20, 9.99), 0),
+    ],
+)
+def test_c1_rectangular_projection_four_edges(box, hits):
+    """驗收標準 1：非方形熱力圖投影至 (768,640)，逐邊檢查左上含與右下不含。"""
+    heatmap = np.array([[1, 2], [3, 4], [5, 9], [6, 7]])
+    _t08_assert_single(heatmap, [box], hits)
+
+
+@pytest.mark.parametrize(
+    ('length', 'mask'),
+    [
+        pytest.param(length, mask, id=f'n{length}-hits-{mask:0{length}b}')
+        for length in _T08_LENGTHS
+        for mask in range(1 << length)
+    ],
+)
+def test_c2_complete_box_hit_positions(length, mask):
+    """驗收標準 2：逐一核對各長度的全部未命中、每個唯一命中位置及所有多命中組合。"""
+    candidates = [
+        (500 - i, 500 - i, 30 + i, 30 + i)
+        if mask & (1 << i)
+        else (10 * i, 20 * i, 10, 10)
+        for i in range(length)
+    ]
+    _t08_assert_single(np.array([[1.0]]), candidates, int(mask != 0))
+
+
+def test_c2_third_box_only_exact_example():
+    """驗收標準 2：前兩框未命中且只有第三框命中時仍須計一次。"""
+    candidates = [(0, 0, 100, 100), (800, 800, 100, 100), (500, 500, 30, 30)]
+    _t08_assert_single(np.array([[1.0]]), candidates, 1)
+
+
+@pytest.mark.parametrize(
+    ('mass_a', 'mass_b', 'nodule_a', 'mass_hits', 'nodule_hits'),
+    [
+        ((256, 256), (768, 256), (256, 768), 2, 1),
+        ((768, 256), (256, 256), (256, 768), 0, 1),
+        ((256, 768), (768, 256), (256, 256), 1, 0),
+        ((256, 256), (256, 768), (768, 256), 1, 0),
+        ((256, 768), (256, 256), (768, 256), 0, 0),
+    ],
+    ids=['all-hit', 'swap-images', 'swap-labels', 'other-key-boxes', 'cyclic-swap'],
+)
+@pytest.mark.parametrize('reverse_boxes', [False, True])
+def test_c2_boxes_are_specific_to_image_and_label(
+    mass_a, mass_b, nodule_a, mass_hits, nodule_hits, reverse_boxes
+):
+    """驗收標準 2：相同影像不同類別與不同影像相同類別均只能使用各自鍵的框。"""
+    heatmaps = {
+        ('image_b', 'Mass'): np.array([[0, 9], [0, 0]]),
+        KEY: np.array([[9, 0], [0, 0]]),
+        ('image_a', 'Nodule'): np.array([[0, 0], [9, 0]]),
+    }
+    boxes = {
+        KEY: [(*mass_a, 1, 1)],
+        ('image_a', 'Nodule'): [(*nodule_a, 1, 1)],
+        ('image_b', 'Mass'): [(*mass_b, 1, 1)],
+    }
+    if reverse_boxes:
+        boxes = dict(reversed(list(boxes.items())))
+    _assert_scores(
+        pointing_game(heatmaps, boxes),
+        {
+            'Mass': {'hits': mass_hits, 'count': 2, 'rate': mass_hits / 2},
+            'Nodule': {'hits': nodule_hits, 'count': 1, 'rate': float(nodule_hits)},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        np.empty((0, 2)), np.empty((2, 0)), np.array(1.0), np.array([1.0]),
+        np.ones((1, 1, 1)), np.array([[np.nan]]), np.array([[np.inf]]),
+        np.array([[-np.inf]]), np.array([[1 + 2j]]), np.array([['invalid']]),
+        [[1.0]],
+    ],
+    ids=[
+        'empty-rows', 'empty-columns', 'scalar', 'vector', 'three-dimensional',
+        'nan', 'inf', 'negative-inf', 'complex', 'string', 'nested-list',
+    ],
+)
+@pytest.mark.parametrize('extra_key', [('image_c', 'Mass'), ('image_a', 'Effusion')])
+def test_c2_invalid_unannotated_heatmaps_are_ignored(extra, extra_key):
+    """驗收標準 2：無標框的錯誤熱力圖不影響已標框類別、命中數與分母。"""
+    heatmaps = {
+        extra_key: extra,
+        KEY: np.array([[1]]),
+        ('image_b', 'Mass'): np.array([[1]]),
+        ('image_a', 'Nodule'): np.array([[1]]),
+    }
+    boxes = {
+        KEY: [_T08_HIT],
+        ('image_b', 'Mass'): [_T08_MISS],
+        ('image_a', 'Nodule'): [_T08_HIT],
+    }
+    _assert_scores(
+        pointing_game(heatmaps, boxes),
+        {
+            'Mass': {'hits': 1, 'count': 2, 'rate': 0.5},
+            'Nodule': {'hits': 1, 'count': 1, 'rate': 1.0},
+        },
+    )
+
+
+@pytest.mark.parametrize('key_count', [1, 3])
+def test_c3_completely_missing_heatmaps(key_count):
+    """驗收標準 3：單鍵或多鍵有標框時，完全空的熱力圖字典均須拒絕。"""
+    boxes = {key: [(0, 0, 100, 100)] for key in _T08_KEYS[:key_count]}
+    with pytest.raises(ValueError):
+        pointing_game({}, boxes)
+
+
+@pytest.mark.parametrize(
+    ('key_count', 'position'),
+    [(1, 0), (3, 0), (3, 1), (3, 2)],
+    ids=['single', 'first', 'middle', 'last'],
+)
+@pytest.mark.parametrize('problem', ['missing-map', 'empty-box-list'])
+@pytest.mark.parametrize('other_box', [_T08_HIT, _T08_MISS], ids=['others-hit', 'others-miss'])
+def test_c3_required_key_validation_positions(key_count, position, problem, other_box):
+    """驗收標準 3：單鍵及多鍵首中末位置缺少必要熱力圖或框清單為空均須拒絕。"""
+    keys = _T08_KEYS[:key_count]
+    heatmaps = {key: np.array([[1.0]]) for key in keys}
+    boxes = {key: [other_box] for key in keys}
+    target = keys[position]
+    if problem == 'missing-map':
+        del heatmaps[target]
+        heatmaps[('image_c', target[1])] = np.array([[1.0]])
+        heatmaps[(target[0], 'Effusion')] = np.array([[1.0]])
+    else:
+        boxes[target] = []
+    with pytest.raises(ValueError):
+        pointing_game(heatmaps, boxes)
+
+
+@pytest.mark.parametrize(
+    ('length', 'position', 'hit_position'),
+    [
+        pytest.param(
+            length, position, hit_position,
+            id=f'n{length}-invalid{position}-hit{hit_position}',
+        )
+        for length in _T08_LENGTHS
+        for position in range(length)
+        for hit_position in [None, *range(length)]
+        if hit_position != position
+    ],
+)
+@pytest.mark.parametrize(
+    ('coordinate', 'value'),
+    [
+        pytest.param(index, value, id=f'{name}-{kind}')
+        for index, name in enumerate(('x', 'y', 'width', 'height'))
+        for kind, value in [('nan', np.nan), ('inf', np.inf), ('negative-inf', -np.inf)]
+    ] + [
+        pytest.param(2, 0, id='zero-width'),
+        pytest.param(2, -1, id='negative-width'),
+        pytest.param(3, 0, id='zero-height'),
+        pytest.param(3, -1, id='negative-height'),
+    ],
+)
+def test_c3_invalid_box_at_every_position(length, position, hit_position, coordinate, value):
+    """驗收標準 3：任一位置的非有限座標或非正寬高均須拒絕，即使其他框已命中。"""
+    invalid = [100, 100, 10, 10]
+    invalid[coordinate] = value
+    candidates = [_T08_MISS] * length
+    if hit_position is not None:
+        candidates[hit_position] = _T08_HIT
+    candidates[position] = tuple(invalid)
+    with pytest.raises(ValueError):
+        pointing_game({KEY: np.array([[1.0]])}, {KEY: candidates})
