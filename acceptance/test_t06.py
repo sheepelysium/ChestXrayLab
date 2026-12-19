@@ -532,3 +532,177 @@ def test_c4_draws_must_be_positive_integer(draws, drains, monkeypatch):
         tube_recall([0.8, 0.2], drains, ['Z', 'A'], threshold=0.5, draws=draws)
     if drains == [None, None]:
         monitor.assert_not_called()
+
+
+def test_c1_no_tube_image_weighted_recall():
+    """驗收標準 1：無管組依影像張數計算召回率，同一病人只計一次。"""
+    result = tube_recall(
+        [0.8, 0.2, 0.9, 0.1], [0, 0, 0, 1],
+        ['a', 'a', 'b', 'a'], threshold=0.5, draws=5,
+    )
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[0, 0], valid=5,
+    )
+    _assert_group(
+        result['no_tube'], images=3, patients=2, tp=2, fn=1,
+        recall=2 / 3, interval=[31 / 60, 2 / 3], valid=5,
+    )
+    _assert_count(result['unannotated'], 0)
+    _assert_estimate(result['difference'], -2 / 3)
+    _assert_interval(result['interval'], [-2 / 3, -31 / 60])
+    _assert_count(result['valid'], 5)
+
+
+@pytest.mark.parametrize(
+    ('drains', 'patient_ids'),
+    [
+        ([1, 0], [101, 102]),
+        ([1, None], ['101', 101]),
+        ([None, None], [101, '102']),
+    ],
+)
+def test_c2_reject_non_string_ids_before_filtering(drains, patient_ids):
+    """驗收標準 2：所有病人識別碼都須為字串，未標影像亦須先驗證。"""
+    with pytest.raises(ValueError):
+        tube_recall(
+            [0.9, 0.2], drains, patient_ids, threshold=0.5, draws=1,
+        )
+
+
+@pytest.mark.parametrize('invalid_score', [float('nan'), 1.01])
+def test_c2_validate_unannotated_scores_before_filtering(invalid_score):
+    """驗收標準 2：未標影像的分數也須為有限且合法的機率。"""
+    with pytest.raises(ValueError):
+        tube_recall(
+            [0.8, invalid_score], [1, None], ['Z', 'A'],
+            threshold=0.7, draws=1,
+        )
+
+
+@pytest.mark.parametrize(
+    ('threshold', 'tube_tp', 'no_tube_tp', 'difference'),
+    [(0, 3, 3, 0), (1, 1, 2, -1 / 3)],
+)
+def test_c2_endpoint_thresholds_with_ties_in_both_groups(
+    threshold, tube_tp, no_tube_tp, difference,
+):
+    """驗收標準 2：兩組均接受端點分數，等於端點閾值的影像計入 TP。"""
+    result = tube_recall(
+        [0, 0.8, 1, 0, 1, 1], [1, 1, 1, 0, 0, 0],
+        ['Z'] * 6, threshold=threshold, draws=5,
+    )
+    assert isinstance(result, dict)
+    for name, tp in [('tube', tube_tp), ('no_tube', no_tube_tp)]:
+        _assert_group(
+            result[name], images=3, patients=1, tp=tp, fn=3 - tp,
+            recall=tp / 3, interval=[tp / 3, tp / 3], valid=5,
+        )
+    _assert_count(result['unannotated'], 0)
+    _assert_estimate(result['difference'], difference)
+    _assert_interval(result['interval'], [difference, difference])
+    _assert_count(result['valid'], 5)
+
+
+def test_c3_non_palindromic_view_query_order():
+    """驗收標準 3：非回文查詢依原序回傳各列，保留重複的 AP。"""
+    result = view_baseline(
+        ['PA', 'AP', 'PA'],
+        [[1, 0], [0, 1], [0, 0]],
+        ['PA', 'AP', 'AP'],
+    )
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (3, 2)
+    np.testing.assert_array_equal(result, [[0.5, 0], [0, 1], [0, 1]])
+
+
+@pytest.mark.parametrize(
+    ('views', 'expected'),
+    [
+        (
+            ['AP', 'PA', 'PA', 'AP', 'AP', 'PA'],
+            [
+                [0, 1 / 2, 1],
+                [2 / 3, 1 / 3, 1 / 3],
+                [2 / 3, 1 / 3, 1 / 3],
+                [0, 1 / 2, 1],
+                [0, 1 / 2, 1],
+                [2 / 3, 1 / 3, 1 / 3],
+            ],
+        ),
+        (['PA', 'PA'], [[2 / 3, 1 / 3, 1 / 3]] * 2),
+        (['AP', 'AP', 'AP'], [[0, 1 / 2, 1]] * 3),
+    ],
+)
+def test_c3_unequal_train_counts_and_multicolumn_queries(views, expected):
+    """驗收標準 3：不等量的 PA 與 AP 各自逐欄統計，查詢可重複或只選一種。"""
+    result = view_baseline(
+        ['PA', 'AP', 'PA', 'AP', 'PA'],
+        [[1, 0, 0], [0, 1, 1], [1, 1, 0], [0, 0, 1], [0, 0, 1]],
+        views,
+    )
+    assert isinstance(result, np.ndarray)
+    assert result.shape == (len(expected), 3)
+    np.testing.assert_allclose(result, expected)
+
+
+def test_c4_same_direction_recalls_require_paired_differences():
+    """驗收標準 4：兩組召回率同向且相等時，每輪差值皆為零。"""
+    # 前四輪兩組皆為 1/2，末輪皆為 1，逐輪相減後五個差值皆為零。
+    result = tube_recall(
+        [0.8, 0.2, 0.9, 0.1], [1, 1, 0, 0],
+        ['Z', 'A', 'Z', 'A'], threshold=0.5, draws=5,
+    )
+    assert isinstance(result, dict)
+    for name in ('tube', 'no_tube'):
+        _assert_group(
+            result[name], images=2, patients=2, tp=1, fn=1,
+            recall=0.5, interval=[0.5, 0.95], valid=5,
+        )
+    _assert_count(result['unannotated'], 0)
+    _assert_estimate(result['difference'], 0)
+    _assert_interval(result['interval'], [0, 0])
+    _assert_count(result['valid'], 5)
+
+
+@pytest.mark.parametrize(
+    ('drains', 'higher_group', 'lower_group', 'difference', 'interval'),
+    [
+        (
+            [None, 1, 0, 1, 0, 1, 0, 0, None],
+            'tube', 'no_tube', 5 / 12, [5 / 12, 59 / 120],
+        ),
+        (
+            [None, 0, 1, 0, 1, 0, 1, 1, None],
+            'no_tube', 'tube', -5 / 12, [-59 / 120, -5 / 12],
+        ),
+    ],
+)
+def test_c4_swapped_groups_with_repeated_images_and_threshold_ties(
+    drains, higher_group, lower_group, difference, interval,
+):
+    """驗收標準 4：跨組多張影像共同重抽，對調兩組後差值及區間反向。"""
+    # 排除未標影像後首見順序為 Z、A。高召回組的 Z 為 2/2，A 為 0/1。
+    # 低召回組的 Z 為 1/2，A 為 0/2。前四輪各抽一次，末輪重抽 Z 兩次。
+    # 高、低兩組前四輪為 2/3、1/4，末輪為 1、1/2。
+    # 配對差值前四輪為 5/12，末輪為 1/2，上界為 59/120。
+    result = tube_recall(
+        [1, 0.7, 0.7, 0.9, 0.6, 0.69, 0, 0.65, 1],
+        drains,
+        ['X', 'Z', 'Z', 'Z', 'Z', 'A', 'A', 'A', 'A'],
+        threshold=0.7, draws=5,
+    )
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 2)
+    _assert_group(
+        result[higher_group], images=3, patients=2, tp=2, fn=1,
+        recall=2 / 3, interval=[2 / 3, 29 / 30], valid=5,
+    )
+    _assert_group(
+        result[lower_group], images=4, patients=2, tp=1, fn=3,
+        recall=1 / 4, interval=[1 / 4, 19 / 40], valid=5,
+    )
+    _assert_estimate(result['difference'], difference)
+    _assert_interval(result['interval'], interval)
+    _assert_count(result['valid'], 5)
