@@ -103,6 +103,7 @@ def test_c1_linear_probe_freezes_backbone_and_updates_only_head(
     head = tuple(model.head.parameters())
     original = tuple(model.backbone.parameters())
     expected = {id(p): head_lr for p in head}
+    probe_reference = deepcopy(model)
     optimizer = configure_strategy(
         model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr
     )
@@ -126,6 +127,7 @@ def test_c1_linear_probe_freezes_backbone_and_updates_only_head(
     _assert_gradients(head)
     assert all(p.grad is None for p in original)
     assert all(p.grad is None for p in model.backbone.parameters())
+    _t03_probe_path(model, probe_reference)
 
 
 @pytest.mark.parametrize(
@@ -439,6 +441,7 @@ def test_c1_linear_probe_ready_before_train(model, head_lr, backbone_lr, options
     head = tuple(model.head.parameters())
     original = tuple(model.backbone.parameters())
     expected = {id(p): head_lr for p in head}
+    probe_reference = deepcopy(model)
     optimizer = configure_strategy(
         model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
@@ -460,6 +463,7 @@ def test_c1_linear_probe_ready_before_train(model, head_lr, backbone_lr, options
     _assert_gradients(head)
     assert all(p.grad is None for p in original)
     assert all(p.grad is None for p in model.backbone.parameters())
+    _t03_probe_path(model, probe_reference)
 
 
 @pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
@@ -767,6 +771,7 @@ def test_c1_linear_probe_initial_mode_and_open_interval(
     head = tuple(model.head.parameters())
     original = tuple(model.backbone.parameters())
     expected = {id(p): head_lr for p in head}
+    probe_reference = deepcopy(model)
     optimizer = configure_strategy(
         model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
@@ -789,6 +794,7 @@ def test_c1_linear_probe_initial_mode_and_open_interval(
     _assert_gradients(head)
     assert all(p.grad is None for p in original)
     assert all(p.grad is None for p in model.backbone.parameters())
+    _t03_probe_path(model, probe_reference)
 
 
 @pytest.mark.parametrize(('training', 'backbone_lr', 'options'), _T03_OPEN_INTERVAL_CASES)
@@ -1899,6 +1905,8 @@ def _t03_check_preserved_weights(model, strategy, training, options):
     else:
         model.train()
         _backward(model)
+    if strategy == 'linear_probe':
+        _t03_probe_path(model, initial_reference)
 
 
 @pytest.mark.parametrize('model', [1, 2], indirect=True)
@@ -1935,6 +1943,7 @@ def _t03_check_isolated_lora_paths(model, options, training=False):
     model.train(training)
     backbone = model.backbone
     sites = _t03_projection_sites(model)
+    pristine = [deepcopy(site[-1]) for site in sites]
     original = tuple(backbone.parameters())
     head = tuple(model.head.parameters())
     rank = options.get('rank', 8)
@@ -1967,6 +1976,7 @@ def _t03_check_isolated_lora_paths(model, options, training=False):
         with torch.no_grad():
             a.copy_(_t03_asymmetric_tensor(a, 42 + 2 * index, 0.17))
             b.copy_(_t03_asymmetric_tensor(b, 43 + 2 * index, 0.13))
+        _t03_projected_update(layers[index], pristine[index], a, b, alpha, rank)
         model.zero_grad(set_to_none=True)
         logits = model(pixels)
         assert isinstance(logits, torch.Tensor)
@@ -2012,6 +2022,7 @@ def _t03_check_head_after_eval_to_train(model, strategy, options):
     head = tuple(model.head.named_parameters())
     backbone = model.backbone
     sites = _t03_projection_sites(model) if strategy == 'lora' else ()
+    initial_reference = deepcopy(model)
     configure_strategy(
         model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
@@ -2068,6 +2079,8 @@ def _t03_check_head_after_eval_to_train(model, strategy, options):
                 torch.count_nonzero(a.grad).item() > 0
                 or torch.count_nonzero(b.grad).item() > 0
             ), (path, name, '初始化後 A/B 梯度均為零')
+    if strategy == 'linear_probe':
+        _t03_probe_path(model, initial_reference)
 
 
 @pytest.mark.parametrize('model', [1, 2], indirect=True)
@@ -2251,6 +2264,8 @@ def _t03_check_nextafter_success(model, strategy, head_lr, training, upper):
     else:
         model.train()
         _backward(model)
+    if strategy == 'linear_probe':
+        _t03_probe_path(model, initial_reference)
 
 
 @pytest.mark.parametrize(('head_lr', 'training'), _T03_NEXTAFTER_SCALES)
@@ -2351,3 +2366,106 @@ def _t03_all_initial_branches(model):
                 torch.count_nonzero(a.grad).item() > 0
                 or torch.count_nonzero(b.grad).item() > 0
             ), (path, key, '初始化後 A/B 梯度均為零')
+
+
+def _t03_probe_path(model, reference):
+    """以設定前的獨立模型核對 linear probe 的影像路徑與分類頭梯度。"""
+    assert model is not reference
+    assert model.backbone is not reference.backbone
+    assert model.head is not reference.head
+    pixels = _t03_asymmetric_tensor(
+        torch.empty(2, 3, 28, 28, device='cpu', dtype=torch.float32), 42, 1.0
+    )
+    modes = [(module, module.training) for root in (model, reference) for module in root.modules()]
+    saved_grads = [(p, p.grad) for p in model.parameters()]
+    try:
+        with torch.enable_grad():
+            for training in (False, True):
+                reference.train(training)
+                reference.backbone.eval()
+                model.train(training)
+                assert model.training is training
+                assert model.head.training is training
+                assert all(not m.training for m in model.backbone.modules())
+                assert all(not p.requires_grad for p in model.backbone.parameters())
+                assert all(p.requires_grad for p in model.head.parameters())
+                model.zero_grad(set_to_none=True)
+                expected_logits = reference(pixels.clone())
+                assert isinstance(expected_logits, torch.Tensor)
+                assert torch.isfinite(expected_logits).all()
+                coefficients = _t03_asymmetric_tensor(expected_logits, 73, 1.0)
+                expected_grads = torch.autograd.grad(
+                    (expected_logits * coefficients).sum(),
+                    (reference.head.weight, reference.head.bias),
+                )
+                logits = model(pixels.clone())
+                assert isinstance(logits, torch.Tensor)
+                assert torch.isfinite(logits).all()
+                torch.testing.assert_close(
+                    logits, expected_logits.detach(), rtol=1e-5, atol=1e-7
+                )
+                (logits * coefficients).sum().backward()
+                for name, expected_grad in zip(('weight', 'bias'), expected_grads):
+                    parameter = getattr(model.head, name)
+                    assert parameter is not getattr(reference.head, name)
+                    assert parameter.grad is not None, (training, name)
+                    for grad in (expected_grad, parameter.grad):
+                        assert torch.isfinite(grad).all(), (training, name)
+                        assert torch.count_nonzero(grad).item() > 0, (training, name)
+                    torch.testing.assert_close(
+                        parameter.grad, expected_grad, rtol=1e-5, atol=1e-7
+                    )
+                assert all(p.grad is None for p in model.backbone.parameters())
+                assert all(not p.requires_grad for p in model.backbone.parameters())
+                assert all(not m.training for m in model.backbone.modules())
+                assert model.head.training is training
+    finally:
+        for parameter, grad in saved_grads:
+            parameter.grad = grad
+        for module, training in modes:
+            module.training = training
+
+
+def _t03_projected_update(layer, pristine, a, b, alpha, rank):
+    """以獨立線性運算核對 LoRA 投影的實際縮放及 A/B 梯度。"""
+    assert isinstance(layer, LoraLayer)
+    assert pristine is not layer
+    assert a.requires_grad and b.requires_grad
+    weight = pristine.weight.detach().clone()
+    bias = None if pristine.bias is None else pristine.bias.detach().clone()
+    x = _t03_asymmetric_tensor(
+        torch.empty(2, 5, weight.shape[1], device='cpu', dtype=torch.float32),
+        57,
+        0.83,
+    )
+    with torch.enable_grad():
+        ref_a = a.detach().clone().requires_grad_(True)
+        ref_b = b.detach().clone().requires_grad_(True)
+        base = torch.nn.functional.linear(x, weight, bias)
+        low_rank = torch.nn.functional.linear(x, ref_a)
+        update = torch.nn.functional.linear(low_rank, ref_b)
+        expected = base + (alpha / rank) * update
+        assert torch.isfinite(expected).all()
+        assert torch.count_nonzero(update).item() > 0
+        coefficients = _t03_asymmetric_tensor(expected, 89, 0.91)
+        expected_grads = torch.autograd.grad(
+            (expected * coefficients).sum(), (ref_a, ref_b)
+        )
+        actual = layer(x.clone())
+        assert isinstance(actual, torch.Tensor)
+        assert torch.isfinite(actual).all()
+        torch.testing.assert_close(
+            actual, expected.detach(), rtol=1e-5, atol=1e-7
+        )
+        actual_grads = torch.autograd.grad(
+            (actual * coefficients).sum(), (a, b)
+        )
+        for name, actual_grad, expected_grad in zip(
+            ('A', 'B'), actual_grads, expected_grads
+        ):
+            for grad in (actual_grad, expected_grad):
+                assert torch.isfinite(grad).all(), name
+                assert torch.count_nonzero(grad).item() > 0, name
+            torch.testing.assert_close(
+                actual_grad, expected_grad, rtol=1e-5, atol=1e-7
+            )
