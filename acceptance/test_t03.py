@@ -231,6 +231,7 @@ def test_c3_lora_targets_configuration_optimizer_and_gradients(
         adapter = next(iter(layer.lora_A))
         assert layer.r[adapter] == rank
         assert layer.lora_alpha[adapter] == alpha
+        assert layer.scaling[adapter] == alpha / rank
         a = layer.lora_A[adapter].weight
         b = layer.lora_B[adapter].weight
         assert a.shape[0] == rank
@@ -286,6 +287,7 @@ def test_c3_lora_covers_every_attention_layer(model):
         adapter = next(iter(layer.lora_A))
         assert layer.r[adapter] == 2
         assert layer.lora_alpha[adapter] == 4
+        assert layer.scaling[adapter] == 2
         a = layer.lora_A[adapter].weight
         b = layer.lora_B[adapter].weight
         assert a.shape == (2, layer.get_base_layer().in_features)
@@ -514,6 +516,7 @@ def test_c3_lora_ready_before_train_and_preserves_mode(
         adapter = next(iter(layer.lora_A))
         assert layer.r[adapter] == rank
         assert layer.lora_alpha[adapter] == alpha
+        assert layer.scaling[adapter] == alpha / rank
         a = layer.lora_A[adapter].weight
         b = layer.lora_B[adapter].weight
         assert a.shape == (rank, base.in_features)
@@ -829,6 +832,7 @@ def test_c3_lora_open_interval_preserves_adapters_and_mode(
         adapter = next(iter(layer.lora_A))
         assert layer.r[adapter] == rank
         assert layer.lora_alpha[adapter] == alpha
+        assert layer.scaling[adapter] == alpha / rank
         a = layer.lora_A[adapter].weight
         b = layer.lora_B[adapter].weight
         assert a.shape == (rank, base.in_features)
@@ -1475,6 +1479,7 @@ def test_c3_multilayer_lora_immediate_mode_groups_and_gradient_paths(
         adapter = next(iter(layer.lora_A))
         assert layer.r[adapter] == rank, (index, projection)
         assert layer.lora_alpha[adapter] == alpha, (index, projection)
+        assert layer.scaling[adapter] == alpha / rank, (index, projection)
         a = layer.lora_A[adapter].weight
         b = layer.lora_B[adapter].weight
         assert isinstance(a, torch.nn.Parameter)
@@ -1577,6 +1582,8 @@ def _t03_check_archive(model, monkeypatch, strategy, populated, **options):
         for key in dir(torch.nn.Module):
             if key.startswith(('register_', '_register_')) and key.endswith('_hook'):
                 watch(torch.nn.Module, key)
+        for method in ('register_buffer', 'register_parameter', 'add_module', 'register_module'):
+            watch(torch.nn.Module, method)
         monitor.setattr(RemovableHandle, 'remove', watch_remove)
         parameter_events = _t03_watch_parameter_changes(model, monitor)
         _t03_assert_rejected_without_changes(
@@ -1659,6 +1666,7 @@ def _t03_verify_projection_sites(model, backbone, sites, rank, alpha):
         adapter = next(iter(layer.lora_A))
         assert layer.r[adapter] == rank
         assert layer.lora_alpha[adapter] == alpha
+        assert layer.scaling[adapter] == alpha / rank
         a = layer.lora_A[adapter].weight
         b = layer.lora_B[adapter].weight
         assert isinstance(a, torch.nn.Parameter)
@@ -1974,6 +1982,7 @@ def test_c3_lora_isolated_effective_gradients_in_train_mode(model, options):
 
 def _t03_check_head_after_eval_to_train(model, strategy, options):
     model.eval()
+    reference = deepcopy(model) if strategy == 'full' else None
     head = tuple(model.head.named_parameters())
     backbone = model.backbone
     sites = _t03_projection_sites(model) if strategy == 'lora' else ()
@@ -2000,6 +2009,22 @@ def _t03_check_head_after_eval_to_train(model, strategy, options):
     assert torch.isfinite(logits).all()
     coefficients = _t03_asymmetric_tensor(logits, 73, 1.0)
     (logits * coefficients).sum().backward()
+    if reference is not None:
+        reference.train()
+        reference.zero_grad(set_to_none=True)
+        (reference(pixels) * coefficients).sum().backward()
+        actual = dict(model.named_parameters())
+        assert set(actual) == set(dict(reference.named_parameters()))
+        nonzero = False
+        for key, parameter in reference.named_parameters():
+            if parameter.grad is None:
+                assert actual[key].grad is None
+                continue
+            assert torch.isfinite(parameter.grad).all(), key
+            if key.startswith('backbone.') and torch.count_nonzero(parameter.grad).item():
+                nonzero = True
+            torch.testing.assert_close(actual[key].grad, parameter.grad, rtol=1e-5, atol=1e-8)
+        assert nonzero
     assert head
     _assert_gradients(tuple(parameter for _, parameter in head))
     for name, parameter in head:
@@ -2040,3 +2065,87 @@ def test_c2_full_effective_head_gradients_after_eval_to_train(model):
 def test_c3_lora_initial_effective_gradients_after_eval_to_train(model, options):
     """驗收標準 3：從 eval 切回 train 後分類頭及各未改寫初始化的低秩分支均有有效梯度。"""
     _t03_check_head_after_eval_to_train(model, 'lora', options)
+
+
+def _t03_watch_registry_writes(model):
+    from collections import OrderedDict
+
+    events = []
+    watched = {}
+
+    def observe(base, operation):
+        original = getattr(base, operation)
+
+        def recorded(self, *args, **kwargs):
+            if id(self) in watched:
+                events.append((*watched[id(self)], operation))
+            return original(self, *args, **kwargs)
+
+        return recorded
+
+    operations = (
+        '__setitem__', '__delitem__', '__ior__', 'clear', 'pop',
+        'popitem', 'setdefault', 'update', 'move_to_end',
+    )
+    classes = {
+        base: type(
+            f'_T03Observed{base.__name__}',
+            (base,),
+            {name: observe(base, name) for name in operations if hasattr(base, name)},
+        )
+        for base in (dict, OrderedDict)
+    }
+    for path, module in tuple(model.named_modules()):
+        for name, registry in tuple(vars(module).items()):
+            if name not in ('_modules', '_parameters', '_buffers') and '_hooks' not in name:
+                continue
+            if not isinstance(registry, dict):
+                continue
+            base = OrderedDict if isinstance(registry, OrderedDict) else dict
+            observed = classes[base](registry)
+            object.__setattr__(module, name, observed)
+            watched[id(observed)] = (path, name)
+    return events
+
+
+def _t03_assert_registry_rejection(model, strategy, populated, options):
+    events = _t03_watch_registry_writes(model)
+    if populated:
+        for module in (model, model.backbone, model.head):
+            module.register_forward_pre_hook(lambda module, args: None)
+            module.register_forward_hook(lambda module, args, output: None)
+            module.register_full_backward_hook(lambda module, grad_in, grad_out: None)
+        events.clear()
+    kwargs = {'head_lr': HEAD_LR, 'backbone_lr': BACKBONE_LR, **options}
+    with pytest.raises(ValueError):
+        configure_strategy(model, strategy, **kwargs)
+    assert not events, (strategy, kwargs, events)
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+def test_c3_missing_projection_no_transient_registry_writes(model, populated):
+    """驗收標準 3：缺少任一層的 q/v 投影時，註冊表不得先異動再復原。"""
+    for index in range(model.backbone.config.num_hidden_layers):
+        for missing in (('q_proj',), ('v_proj',), ('q_proj', 'v_proj')):
+            for training in (True, False):
+                for options in ({}, {'rank': 2, 'alpha': 4}):
+                    case = deepcopy(model).train(training)
+                    attention = _t03_projection_sites(case)[2 * index][1]
+                    for name in missing:
+                        delattr(attention, name)
+                    _t03_assert_registry_rejection(case, 'lora', populated, options)
+
+
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora', 'unknown', 'partial', ''])
+def test_c4_invalid_options_no_transient_registry_writes(model, strategy, populated):
+    """驗收標準 4：非法參數或未知策略被拒絕前，不得暫時增刪或更新註冊表。"""
+    for training in (True, False):
+        if strategy in ('linear_probe', 'full', 'lora'):
+            cases = _t03_invalid_archive_options()
+        else:
+            cases = ({}, {'rank': 8, 'alpha': 16}, {'rank': 2, 'alpha': 4})
+        for options in cases:
+            case = deepcopy(model).train(training)
+            _t03_assert_registry_rejection(case, strategy, populated, options)
