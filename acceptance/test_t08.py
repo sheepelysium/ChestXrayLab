@@ -977,3 +977,50 @@ def test_c3_one_missing_without_extra_heatmaps(missing, second):
     heatmaps = {keys[1 - missing]: np.array([[1.0]])}
     with pytest.raises(ValueError):
         pointing_game(heatmaps, boxes)
+
+
+@pytest.mark.parametrize(
+    ('shape', 'peak', 'box'),
+    [
+        ((1, 1024), (0, 0), (-9, 500, 10, 30)),
+        ((1, 1024), (0, 1023), (1023, 500, 10, 30)),
+        ((1024, 1), (0, 0), (500, -9, 30, 10)),
+        ((1024, 1), (1023, 0), (500, 1023, 30, 10)),
+    ],
+)
+def test_c4_one_pixel_intersection_at_each_edge(shape, peak, box):
+    """驗收標準 4：四邊只剩一像素的交集可命中，移至對側則未命中。"""
+    heatmap = np.zeros(shape)
+    heatmap[peak] = 1.0
+    _t08_assert_single(heatmap, [box], 1)
+    _t08_assert_single(np.flip(heatmap).copy(), [box], 0)
+
+
+@pytest.mark.parametrize(
+    'heatmap',
+    [
+        None, np.empty((0, 1)), np.empty((1, 0)), np.array(1.0),
+        np.ones(2), np.ones((1, 1, 1)), np.array([[np.nan]]),
+        np.array([[np.inf]]), np.array([[-np.inf]]),
+    ],
+    ids=['missing', 'no_rows', 'no_columns', 'scalar', '1d', '3d', 'nan', 'inf', 'neg_inf'],
+)
+def test_c3_outside_box_still_requires_valid_heatmap(heatmap):
+    """驗收標準 3：完全越界也不得略過必要的熱力圖及維度與有限性檢查。"""
+    maps = {} if heatmap is None else {KEY: heatmap}
+    with pytest.raises(ValueError):
+        pointing_game(maps, {KEY: [(1500, 1500, 10, 10)]})
+
+
+def test_c4_outside_box_with_valid_heatmap():
+    """驗收標準 4：有效熱力圖搭配相同完全越界框須保留一筆未命中。"""
+    _t08_assert_single(np.ones((1, 1)), [(1500, 1500, 10, 10)], 0)
+
+
+@pytest.mark.parametrize('malformed', [(512, 512, 1), (512, 512, 1, 1, 1)])
+@pytest.mark.parametrize('previous_hit', [False, True])
+def test_c3_box_requires_exactly_four_fields(malformed, previous_hit):
+    """驗收標準 3：三欄或五欄皆不符合框格式，已有命中亦須拒絕。"""
+    boxes = [_T08_HIT, malformed] if previous_hit else [malformed]
+    with pytest.raises(ValueError):
+        pointing_game({KEY: np.ones((1, 1))}, {KEY: boxes})
