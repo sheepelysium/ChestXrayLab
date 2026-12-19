@@ -697,3 +697,385 @@ def test_c3_lora_missing_projection_rejected_before_any_injection(
         model, monkeypatch, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR,
         **options,
     )
+
+
+_T03_OPEN_INTERVAL_CASES = [
+    pytest.param(True, 0.00000001, {}, id='train-small-defaults'),
+    pytest.param(False, 0.00000001, {'rank': 2, 'alpha': 4}, id='eval-small-custom'),
+    pytest.param(True, 0.000999, {'rank': 4, 'alpha': 12}, id='train-near-head-custom'),
+    pytest.param(False, 0.000999, {}, id='eval-near-head-defaults'),
+]
+
+
+@pytest.mark.parametrize(
+    ('training', 'head_lr', 'backbone_lr', 'options'),
+    [
+        pytest.param(False, HEAD_LR, BACKBONE_LR, {}, id='eval-defaults'),
+        pytest.param(
+            False, 0.002, 0.0003, {'rank': 4, 'alpha': 12}, id='eval-custom'
+        ),
+        pytest.param(True, HEAD_LR, 0.00000001, {}, id='train-small-defaults'),
+        pytest.param(
+            False, HEAD_LR, 0.00000001, {'rank': 2, 'alpha': 4}, id='eval-small-custom'
+        ),
+        pytest.param(
+            True, HEAD_LR, 0.000999, {'rank': 4, 'alpha': 12}, id='train-near-head-custom'
+        ),
+        pytest.param(False, HEAD_LR, 0.000999, {}, id='eval-near-head-defaults'),
+    ],
+)
+def test_c1_linear_probe_initial_mode_and_open_interval(
+    model, training, head_lr, backbone_lr, options
+):
+    """驗收標準 1：兩種初始模式及合法邊界內的學習率均須立即完成凍結與分組。"""
+    model.train(training)
+    head = tuple(model.head.parameters())
+    original = tuple(model.backbone.parameters())
+    expected = {id(p): head_lr for p in head}
+    optimizer = configure_strategy(
+        model, 'linear_probe', head_lr=head_lr, backbone_lr=backbone_lr, **options
+    )
+    assert expected
+    assert all(not module.training for module in model.backbone.modules())
+    assert all(not p.requires_grad for p in original)
+    assert all(p.requires_grad for p in head)
+    assert {id(p) for p in model.head.parameters()} == set(expected)
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+
+    model.train()
+    assert model.head.training is True
+    assert all(not module.training for module in model.backbone.modules())
+    assert all(not p.requires_grad for p in original)
+    assert {id(p) for p in model.head.parameters()} == set(expected)
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+
+
+@pytest.mark.parametrize(('training', 'backbone_lr', 'options'), _T03_OPEN_INTERVAL_CASES)
+def test_c2_full_open_interval_preserves_parameter_groups(
+    model, training, backbone_lr, options
+):
+    """驗收標準 2：full 接受嚴格開區間內的學習率並保留模式與完整分組。"""
+    model.train(training)
+    head = tuple(model.head.parameters())
+    original = tuple(model.backbone.parameters())
+    expected = {id(p): HEAD_LR for p in head}
+    expected.update({id(p): backbone_lr for p in original})
+    optimizer = configure_strategy(
+        model, 'full', head_lr=HEAD_LR, backbone_lr=backbone_lr, **options
+    )
+    assert model.training is training
+    assert all(module.training is training for module in model.modules())
+    assert all(p.requires_grad for p in model.parameters())
+    assert {id(p) for p in model.head.parameters()} == {id(p) for p in head}
+    assert {id(p) for p in model.backbone.parameters()} == {id(p) for p in original}
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+
+
+@pytest.mark.parametrize(('training', 'backbone_lr', 'options'), _T03_OPEN_INTERVAL_CASES)
+def test_c3_lora_open_interval_preserves_adapters_and_mode(
+    model, training, backbone_lr, options
+):
+    """驗收標準 3：LoRA 接受合法開區間兩端的學習率且立即完成掛載與分組。"""
+    model.train(training)
+    head = tuple(model.head.parameters())
+    original = tuple(model.backbone.parameters())
+    targets = {
+        name.rsplit('.', 1)[-1]: module
+        for name, module in model.backbone.named_modules()
+        if name.rsplit('.', 1)[-1] in {'q_proj', 'v_proj'}
+    }
+    rank = options.get('rank', 8)
+    alpha = options.get('alpha', 16)
+    optimizer = configure_strategy(
+        model, 'lora', head_lr=HEAD_LR, backbone_lr=backbone_lr, **options
+    )
+    assert model.training is training
+    assert all(module.training is training for module in model.modules())
+    layers = [
+        (name, module)
+        for name, module in model.named_modules()
+        if isinstance(module, LoraLayer)
+    ]
+    assert len(layers) == 2
+    assert {name.rsplit('.', 1)[-1] for name, _ in layers} == {'q_proj', 'v_proj'}
+    adapters = []
+    for name, layer in layers:
+        base = targets[name.rsplit('.', 1)[-1]]
+        assert layer.get_base_layer() is base
+        assert len(layer.lora_A) == 1
+        assert set(layer.lora_A) == set(layer.lora_B)
+        adapter = next(iter(layer.lora_A))
+        assert layer.r[adapter] == rank
+        assert layer.lora_alpha[adapter] == alpha
+        a = layer.lora_A[adapter].weight
+        b = layer.lora_B[adapter].weight
+        assert a.shape == (rank, base.in_features)
+        assert b.shape == (base.out_features, rank)
+        adapters.extend((a, b))
+    assert head
+    assert len({id(p) for p in adapters}) == 4
+    assert {id(p) for p in model.head.parameters()} == {id(p) for p in head}
+    assert all(not p.requires_grad for p in original)
+    expected = {id(p): HEAD_LR for p in (*head, *adapters)}
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+    model.train()
+    assert all(not p.requires_grad for p in original)
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+    _backward(model)
+    _assert_gradients((*head, *adapters))
+    assert all(p.grad is None for p in original)
+
+
+def _t03_extended_method_snapshot(model):
+    result = {}
+    for path, module in model.named_modules():
+        instance = vars(module)
+        methods = {
+            key: value for key, value in instance.items() if callable(value)
+        }
+        inherited = {}
+        for cls in type(module).__mro__:
+            for key, value in vars(cls).items():
+                if callable(value) or isinstance(value, (classmethod, staticmethod)):
+                    inherited.setdefault(key, value)
+        overrides = {key: instance[key] for key in inherited if key in instance}
+        bound = {}
+        for key in ('train', 'forward', 'eval', 'requires_grad_'):
+            method = getattr(module, key)
+            bound[key] = (
+                getattr(method, '__self__', None),
+                getattr(method, '__func__', method),
+            )
+        result[path] = (methods, inherited, overrides, bound)
+    return result
+
+
+def _t03_assert_extended_methods_identical(before, after):
+    assert before.keys() == after.keys()
+    for path, (methods, inherited, overrides, bound) in before.items():
+        current_methods, current_inherited, current_overrides, current_bound = after[path]
+        for expected, actual in (
+            (methods, current_methods),
+            (inherited, current_inherited),
+            (overrides, current_overrides),
+        ):
+            assert actual.keys() == expected.keys(), path
+            for key, value in expected.items():
+                assert actual[key] is value, (path, key)
+        assert current_bound.keys() == bound.keys()
+        for key, (owner, function) in bound.items():
+            assert current_bound[key][0] is owner, (path, key)
+            assert current_bound[key][1] is function, (path, key)
+
+
+def _t03_reject_with_existing_behavior(model, monkeypatch, strategy, **options):
+    from types import MethodType
+
+    def existing_hook(module, inputs, output):
+        return None
+
+    def existing_method(self):
+        return self.training
+
+    backbone = model.backbone
+    model.t03_existing_method = MethodType(existing_method, model)
+    backbone.t03_existing_method = MethodType(existing_method, backbone)
+    model_method = model.t03_existing_method
+    backbone_method = backbone.t03_existing_method
+    handle = backbone.register_forward_hook(existing_hook)
+    handle_id = handle.id
+    registry = backbone._forward_hooks
+    assert registry[handle_id] is existing_hook
+    behavior = _t03_behavior_snapshot(model)
+    backbone_entry = next(entry for entry in behavior if entry[0] == 'backbone')
+    assert (handle_id, id(existing_hook)) in dict(backbone_entry[1])['_forward_hooks']
+    before = _t03_extended_method_snapshot(model)
+    modules = {id(module): path for path, module in model.named_modules()}
+    watched = {
+        id(module): set(before[path][0]) | set(before[path][1])
+        for path, module in model.named_modules()
+    }
+    changes = []
+    original_setattr = torch.nn.Module.__setattr__
+    original_delattr = torch.nn.Module.__delattr__
+
+    def record_assignment(module, name, value):
+        module_id = id(module)
+        if module_id in watched and (name in watched[module_id] or callable(value)):
+            if name not in vars(module) or vars(module)[name] is not value:
+                changes.append((modules[module_id], 'set', name))
+        return original_setattr(module, name, value)
+
+    def record_deletion(module, name):
+        module_id = id(module)
+        if module_id in watched and (
+            name in watched[module_id] or callable(vars(module).get(name))
+        ):
+            changes.append((modules[module_id], 'delete', name))
+        return original_delattr(module, name)
+
+    try:
+        with monkeypatch.context() as monitor:
+            monitor.setattr(torch.nn.Module, '__setattr__', record_assignment)
+            monitor.setattr(torch.nn.Module, '__delattr__', record_deletion)
+            _t03_assert_rejected_without_changes(model, monkeypatch, strategy, **options)
+        assert changes == []
+        assert model.backbone is backbone
+        assert handle.id == handle_id
+        assert backbone._forward_hooks is registry
+        assert handle_id in registry
+        assert registry[handle_id] is existing_hook
+        assert _t03_behavior_snapshot(model) == behavior
+        assert model.t03_existing_method is model_method
+        assert backbone.t03_existing_method is backbone_method
+        _t03_assert_extended_methods_identical(before, _t03_extended_method_snapshot(model))
+        handle.remove()
+        assert handle_id not in backbone._forward_hooks
+    finally:
+        handle.remove()
+
+
+@pytest.mark.parametrize(
+    ('model', 'layer_index', 'missing', 'training', 'options'),
+    [
+        pytest.param(1, 0, ('q_proj',), True, {}, id='single-q-train-defaults'),
+        pytest.param(
+            1, 0, ('q_proj',), False, {'rank': 2, 'alpha': 4}, id='single-q-eval-custom'
+        ),
+        pytest.param(1, 0, ('v_proj',), False, {}, id='single-v-eval-defaults'),
+        pytest.param(
+            1, 0, ('v_proj',), True, {'rank': 2, 'alpha': 4}, id='single-v-train-custom'
+        ),
+        pytest.param(1, 0, ('q_proj', 'v_proj'), True, {}, id='single-both-train'),
+        pytest.param(
+            1, 0, ('q_proj', 'v_proj'), False, {'rank': 2, 'alpha': 4},
+            id='single-both-eval',
+        ),
+        pytest.param(2, 0, ('q_proj', 'v_proj'), False, {}, id='first-both-eval'),
+        pytest.param(
+            2, 0, ('q_proj', 'v_proj'), True, {'rank': 2, 'alpha': 4},
+            id='first-both-train',
+        ),
+        pytest.param(2, 1, ('q_proj', 'v_proj'), True, {}, id='second-both-train'),
+        pytest.param(
+            2, 1, ('q_proj', 'v_proj'), False, {'rank': 2, 'alpha': 4},
+            id='second-both-eval',
+        ),
+        pytest.param(2, 0, ('q_proj',), False, {}, id='first-q-existing-behavior'),
+        pytest.param(
+            2, 1, ('v_proj',), True, {'rank': 2, 'alpha': 4},
+            id='second-v-existing-behavior',
+        ),
+    ],
+    indirect=['model'],
+)
+def test_c3_lora_preflight_missing_targets_with_existing_behavior(
+    model, monkeypatch, layer_index, missing, training, options
+):
+    """驗收標準 3：單層或多層缺一或兩個投影時，掛載前拒絕並保留既有行為。"""
+    model.train(training)
+    attention_modules = [
+        module for module in model.backbone.modules()
+        if {'q_proj', 'v_proj'} <= set(module._modules)
+    ]
+    assert len(attention_modules) == model.backbone.config.num_hidden_layers
+    attention = attention_modules[layer_index]
+    for projection in missing:
+        delattr(attention, projection)
+    assert all(name not in attention._modules for name in missing)
+    _t03_reject_with_existing_behavior(
+        model, monkeypatch, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
+    )
+
+
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize(
+    ('training', 'head_lr', 'backbone_lr', 'options'),
+    [
+        pytest.param(True, HEAD_LR, 0.0, {}, id='train-zero-defaults'),
+        pytest.param(False, HEAD_LR, 0.0, {}, id='eval-zero-defaults'),
+        pytest.param(
+            True, HEAD_LR, HEAD_LR, {'rank': 8, 'alpha': 16}, id='train-equal-explicit'
+        ),
+        pytest.param(False, HEAD_LR, HEAD_LR, {}, id='eval-equal-defaults'),
+        pytest.param(
+            True, HEAD_LR, 0.002, {'rank': 2, 'alpha': 4}, id='train-larger-custom'
+        ),
+        pytest.param(
+            False, HEAD_LR, 0.002, {'rank': 2, 'alpha': 4}, id='eval-larger-custom'
+        ),
+        pytest.param(False, HEAD_LR, -0.000001, {}, id='eval-negative-backbone'),
+        pytest.param(False, 0.0, BACKBONE_LR, {}, id='eval-zero-head'),
+        pytest.param(
+            False, -0.000001, BACKBONE_LR, {'rank': 8, 'alpha': 16},
+            id='eval-negative-head',
+        ),
+        pytest.param(False, HEAD_LR, 0.001001, {}, id='eval-just-larger'),
+        pytest.param(
+            False, 0.002, 0.002, {'rank': 2, 'alpha': 4}, id='eval-alternate-equal'
+        ),
+        pytest.param(
+            False, HEAD_LR, 0.002, {'rank': 0, 'alpha': -1}, id='eval-multiple-invalid'
+        ),
+    ],
+)
+def test_c4_invalid_rates_keep_registered_hook_and_method_identity(
+    model, monkeypatch, strategy, training, head_lr, backbone_lr, options
+):
+    """驗收標準 4：非法學習率及多項同時非法時均保留模式、既有 hook 與方法。"""
+    model.train(training)
+    _t03_reject_with_existing_behavior(
+        model, monkeypatch, strategy, head_lr=head_lr, backbone_lr=backbone_lr, **options
+    )
+
+
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize(
+    ('training', 'options'),
+    [
+        pytest.param(True, {'rank': 0}, id='train-zero-rank'),
+        pytest.param(True, {'alpha': 0}, id='train-zero-alpha'),
+        pytest.param(False, {'rank': 0}, id='eval-zero-rank'),
+        pytest.param(False, {'alpha': 0}, id='eval-zero-alpha'),
+        pytest.param(False, {'rank': -1, 'alpha': 16}, id='eval-negative-rank'),
+        pytest.param(False, {'rank': 8, 'alpha': -1}, id='eval-negative-alpha'),
+        pytest.param(False, {'rank': 1.5, 'alpha': 4}, id='eval-fractional-rank'),
+        pytest.param(False, {'rank': 2, 'alpha': 1.5}, id='eval-fractional-alpha'),
+        pytest.param(True, {'rank': -1, 'alpha': 4}, id='train-negative-rank'),
+        pytest.param(True, {'rank': 2, 'alpha': -1}, id='train-negative-alpha'),
+    ],
+)
+def test_c4_invalid_adapter_options_keep_existing_behavior(
+    model, monkeypatch, strategy, training, options
+):
+    """驗收標準 4：非法 rank 或 alpha 在兩種初始模式下均不得改寫既有行為。"""
+    model.train(training)
+    _t03_reject_with_existing_behavior(
+        model, monkeypatch, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
+    )
+
+
+@pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
+@pytest.mark.parametrize(
+    ('strategy', 'options'),
+    [
+        pytest.param('unknown', {}, id='unknown-defaults'),
+        pytest.param('partial', {'rank': 2, 'alpha': 4}, id='partial-custom'),
+        pytest.param('', {'rank': 8, 'alpha': 16}, id='empty-explicit'),
+        pytest.param('partial', {}, id='partial-defaults'),
+        pytest.param('', {}, id='empty-defaults'),
+    ],
+)
+def test_c4_unknown_strategy_keeps_existing_behavior(
+    model, monkeypatch, training, strategy, options
+):
+    """驗收標準 4：未知策略在 train 與 eval 均須保留 hook、方法身分及模型狀態。"""
+    model.train(training)
+    _t03_reject_with_existing_behavior(
+        model, monkeypatch, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
+    )
