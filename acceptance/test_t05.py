@@ -1,3 +1,4 @@
+from hashlib import sha256
 from numbers import Integral, Real
 
 import numpy as np
@@ -65,6 +66,15 @@ def test_c1_default_draws():
             assert indices.ndim == 1
             assert np.issubdtype(indices.dtype, np.integer)
         np.testing.assert_array_equal(left, right)
+    _check_samples(
+        [first[2], first[999], first[1999]],
+        [[0, 2, 3, 0, 2], [1, 1, 1], [3, 3, 0, 2]],
+    )
+    # 種子 42 的獨立固定摘要，每個索引一個位元組，輪次間以 255 分隔。
+    encoded = bytes([255]).join(bytes(indices.tolist()) for indices in first)
+    assert sha256(encoded).hexdigest() == (
+        'd4644b40673dcd165cf536e381ef5e42c862fe5c71542af68fb6a242c38d6647'
+    )
 
 
 @pytest.mark.parametrize('ids, draws', [([], 2), (['A', 'B'], 0)])
@@ -72,6 +82,20 @@ def test_c1_invalid_sampling_inputs(ids, draws):
     """驗收標準 1：空病人序列或零次抽樣拋出 ValueError。"""
     with pytest.raises(ValueError):
         list(patient_samples(ids, draws=draws))
+
+
+@pytest.mark.parametrize('draws', [-1, 1.5])
+def test_c1_reject_invalid_draw_counts(draws):
+    """驗收標準 1：拒絕負數及非整數抽樣次數。"""
+    with pytest.raises((TypeError, ValueError)):
+        list(patient_samples(['A', 'B'], draws=draws))
+
+
+@pytest.mark.parametrize('ids', [[['A', 'B'], ['C', 'D']], ['A', 123]])
+def test_c1_reject_invalid_patient_ids(ids):
+    """驗收標準 1：拒絕二維病人序列及非字串識別值。"""
+    with pytest.raises((TypeError, ValueError)):
+        list(patient_samples(ids, draws=2))
 
 
 @pytest.mark.parametrize('paired, expected', [(False, 1.0), (True, 0.0)])
@@ -125,6 +149,17 @@ def test_c3_zero_valid_draws():
     _check_result(result, invalid, invalid, [invalid, valid], [invalid, valid])
 
 
+def test_c3_all_positive_resample_is_invalid():
+    """驗收標準 3：全陽重抽使兩項逐類及 macro 指標當輪無效。"""
+    ids = ['A', 'B', 'C']
+    targets = np.array([[1], [0], [1]])
+    scores = np.array([[0.9], [0.1], [0.8]])
+    _check_samples(patient_samples(ids, draws=3), [[0, 2, 1], [1, 1, 2], [0, 2, 0]])
+    result = intervals(targets, scores, ids, draws=3)
+    record = (1.0, 1.0, 1.0, 2, 3)
+    _check_result(result, record, record, [record], [record])
+
+
 def test_c3_macro_equal_weight_and_column_order():
     """驗收標準 3：逐欄結果保留欄序，macro 等權平均且排除無效輪。"""
     ids = ['A', 'A', 'B', 'B']
@@ -143,6 +178,39 @@ def test_c3_macro_equal_weight_and_column_order():
     )
 
 
+def test_c3_macro_percentiles_use_per_draw_means():
+    """驗收標準 3：先逐輪等權平均再取百分位，保留兩欄反向變動的影響。"""
+    targets = np.array([[0, 1], [1, 0], [0, 1]])
+    scores = np.array([[0.1, 0.1], [0.5, 0.5], [0.9, 0.9]])
+    result = intervals(targets, scores, ['A', 'B', 'C'], draws=2)
+    # 兩輪 AUROC 分別為 (1/2, 1/2)、(0, 1)。
+    # 兩輪 AP 分別為 (1/2, 5/6)、(2/3, 1)。
+    _check_result(
+        result,
+        (0.5, 0.5, 0.5, 2, 2),
+        (2 / 3, 161 / 240, 199 / 240, 2, 2),
+        [(0.5, 0.0125, 0.4875, 2, 2), (0.5, 0.5125, 0.9875, 2, 2)],
+        [(0.5, 121 / 240, 159 / 240, 2, 2), (5 / 6, 201 / 240, 239 / 240, 2, 2)],
+    )
+
+
+def test_c3_macro_equal_weight_with_unequal_positive_counts():
+    """驗收標準 3：陽性數不同且表現不同的兩欄仍等權計算 macro。"""
+    targets = np.array([[0, 1], [1, 0], [0, 1]])
+    scores = np.array([[0.1, 0.1], [0.9, 0.9], [0.1, 0.1]])
+    result = intervals(targets, scores, ['A', 'B', 'C'], draws=1)
+    perfect = (1.0, 1.0, 1.0, 1, 1)
+    reversed_roc = (0.0, 0.0, 0.0, 1, 1)
+    reversed_ap = (2 / 3, 2 / 3, 2 / 3, 1, 1)
+    _check_result(
+        result,
+        (0.5, 0.5, 0.5, 1, 1),
+        (5 / 6, 5 / 6, 5 / 6, 1, 1),
+        [perfect, reversed_roc],
+        [perfect, reversed_ap],
+    )
+
+
 def test_c4_paired_identical_variable_scores():
     """驗收標準 4：分數隨重抽變動時，相同版本共用抽樣的差值區間仍為零。"""
     ids = ['A', 'A', 'B', 'B']
@@ -151,6 +219,18 @@ def test_c4_paired_identical_variable_scores():
     result = intervals(targets, scores, ids, reference=scores.copy(), draws=8)
     zero = (0.0, 0.0, 0.0, 8, 8)
     _check_result(result, zero, zero, [zero], [zero])
+
+
+def test_c4_paired_variable_difference_percentiles():
+    """驗收標準 4：配對區間取逐輪差值的線性內插百分位。"""
+    targets = np.array([[0], [1], [0]])
+    scores = np.array([[0.1], [0.5], [0.9]])
+    reference = np.array([[0.9], [0.5], [0.1]])
+    result = intervals(targets, scores, ['A', 'B', 'C'], reference=reference, draws=2)
+    # 兩輪 AUROC 差為 0、-1，AP 差為 0、-1/3。
+    roc = (0.0, -0.975, -0.025, 2, 2)
+    ap = (0.0, -13 / 40, -1 / 120, 2, 2)
+    _check_result(result, roc, ap, [roc], [ap])
 
 
 def test_c4_unpaired_linear_percentiles():
@@ -165,21 +245,25 @@ def test_c4_unpaired_linear_percentiles():
     _check_result(result, roc, ap, [roc], [ap])
 
 
-def test_c5_paired_difference_direction_and_validity():
-    """驗收標準 5：以 scores 減 reference，五輪中四輪有效，兩項差值分別為 1 和 0.5。"""
+@pytest.mark.parametrize('swap, roc_diff, ap_diff', [(False, 1.0, 0.5), (True, -1.0, -0.5)])
+def test_c5_paired_difference_direction_and_validity(swap, roc_diff, ap_diff):
+    """驗收標準 5：以 scores 減 reference，交換版本後差值反號，五輪中四輪有效。"""
     targets = np.array([[0], [1]])
     scores = np.array([[0.1], [0.9]])
     reference = np.array([[0.9], [0.1]])
+    if swap:
+        scores, reference = reference, scores
     result = intervals(targets, scores, ['A', 'B'], reference=reference, draws=5)
-    roc = (1.0, 1.0, 1.0, 4, 5)
-    ap = (0.5, 0.5, 0.5, 4, 5)
+    roc = (roc_diff, roc_diff, roc_diff, 4, 5)
+    ap = (ap_diff, ap_diff, ap_diff, 4, 5)
     _check_result(result, roc, ap, [roc], [ap])
 
 
 @pytest.mark.parametrize(
     'case',
     ['patient_length', 'reference_rows', 'reference_columns', 'zero_draws',
-     'constant_zero', 'constant_one'],
+     'constant_zero', 'constant_one', 'patient_length_long',
+     'reference_rows_long', 'reference_columns_long'],
 )
 def test_c6_invalid_interval_inputs(case):
     """驗收標準 6：病人數、參考形狀、抽樣次數或全資料標籤欄不合法時拋出 ValueError。"""
@@ -200,5 +284,109 @@ def test_c6_invalid_interval_inputs(case):
         targets[:, 1] = 0
     elif case == 'constant_one':
         targets[:, 1] = 1
+    elif case == 'patient_length_long':
+        ids = ids + ['C']
+    elif case == 'reference_rows_long':
+        reference = np.vstack([scores, scores[:1]])
+    elif case == 'reference_columns_long':
+        reference = np.column_stack([scores, scores[:, 0]])
     with pytest.raises(ValueError):
         intervals(targets, scores, ids, reference=reference, draws=draws)
+
+
+@pytest.mark.parametrize('draws', [-1, 1.5])
+def test_c6_reject_invalid_draw_counts(draws):
+    """驗收標準 6：區間計算拒絕負數及非整數抽樣次數。"""
+    targets = np.array([[0], [1]])
+    scores = np.array([[0.1], [0.9]])
+    with pytest.raises((TypeError, ValueError)):
+        intervals(targets, scores, ['A', 'B'], draws=draws)
+
+
+@pytest.mark.parametrize('ids', [[['A', 'B'], ['C', 'D']], ['A', 123]])
+def test_c6_reject_invalid_patient_ids(ids):
+    """驗收標準 6：區間計算拒絕二維病人序列及非字串識別值。"""
+    rows = 4 if isinstance(ids[0], list) else 2
+    targets = np.array([[0], [1], [0], [1]])[:rows]
+    scores = np.array([[0.1], [0.9], [0.2], [0.8]])[:rows]
+    with pytest.raises((TypeError, ValueError)):
+        intervals(targets, scores, ids, draws=2)
+
+
+@pytest.mark.parametrize('field', ['scores', 'reference'])
+@pytest.mark.parametrize('invalid', [-0.01, 1.01, np.nan, np.inf, -np.inf])
+def test_c6_invalid_probabilities(field, invalid):
+    """驗收標準 6：scores 與 reference 均須為有限且介於 0 和 1 的機率。"""
+    targets = np.array([[0], [1], [0], [1]])
+    scores = np.array([[0.1], [0.9], [0.2], [0.8]])
+    reference = scores.copy() if field == 'reference' else None
+    if field == 'scores':
+        scores[0, 0] = invalid
+    else:
+        reference[0, 0] = invalid
+    with pytest.raises(ValueError):
+        intervals(targets, scores, ['A', 'A', 'B', 'B'], reference=reference, draws=2)
+
+
+@pytest.mark.parametrize('invalid', [-1, 2, 0.5, np.nan, np.inf, -np.inf])
+def test_c6_nonbinary_targets(invalid):
+    """驗收標準 6：拒絕含非二元值的標籤矩陣。"""
+    targets = np.array([[0.0], [1.0], [0.0], [1.0]])
+    targets[0, 0] = invalid
+    scores = np.array([[0.1], [0.9], [0.2], [0.8]])
+    with pytest.raises(ValueError):
+        intervals(targets, scores, ['A', 'A', 'B', 'B'], draws=2)
+
+
+@pytest.mark.parametrize(
+    'case',
+    ['one_dimensional', 'targets_1d', 'scores_1d', 'reference_1d',
+     'empty_rows', 'empty_columns', 'scores_rows_short', 'scores_rows_long',
+     'scores_columns_short', 'scores_columns_long'],
+)
+def test_c6_invalid_matrix_dimensions_and_shapes(case):
+    """驗收標準 6：沿用 T04 的非空二維矩陣及等形狀限制。"""
+    ids = ['A', 'A', 'B', 'B']
+    targets = np.array([[0, 0], [0, 1], [1, 0], [1, 1]])
+    scores = np.array([[0.1, 0.2], [0.2, 0.8], [0.8, 0.1], [0.9, 0.9]])
+    reference = None
+    if case == 'one_dimensional':
+        targets = targets[:, 0]
+        scores = scores[:, 0]
+    elif case == 'targets_1d':
+        targets = targets[:, 0]
+        scores = scores[:, :1]
+    elif case == 'scores_1d':
+        targets = targets[:, :1]
+        scores = scores[:, 0]
+    elif case == 'reference_1d':
+        targets = targets[:, :1]
+        scores = scores[:, :1]
+        reference = scores[:, 0].copy()
+    elif case == 'empty_rows':
+        targets = targets[:0]
+        scores = scores[:0]
+        ids = []
+    elif case == 'empty_columns':
+        targets = targets[:, :0]
+        scores = scores[:, :0]
+    elif case == 'scores_rows_short':
+        scores = scores[:-1]
+    elif case == 'scores_rows_long':
+        scores = np.vstack([scores, scores[:1]])
+    elif case == 'scores_columns_short':
+        scores = scores[:, :1]
+    elif case == 'scores_columns_long':
+        scores = np.column_stack([scores, scores[:, 0]])
+    with pytest.raises(ValueError):
+        intervals(targets, scores, ids, reference=reference, draws=2)
+
+
+def test_c6_reference_probability_endpoints():
+    """驗收標準 6：reference 接受合法機率端點 0 和 1。"""
+    targets = np.array([[0], [1]])
+    scores = np.array([[0.1], [0.9]])
+    reference = np.array([[0.0], [1.0]])
+    result = intervals(targets, scores, ['A', 'B'], reference=reference, draws=5)
+    zero = (0.0, 0.0, 0.0, 4, 5)
+    _check_result(result, zero, zero, [zero], [zero])
