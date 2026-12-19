@@ -1314,6 +1314,60 @@ def _c5_check_loss_source(source):
                 return f'{base}.{node.attr}'
         return None
 
+    # BCE 建構結果是 Module，不能只靠方法名稱把它當作 Tensor。
+    # 在各函式內追蹤別名，跨函式則跟隨實參及回傳值。分支合併保留所有可能來源。
+    definitions = {fn.name: fn for fn in tree.body if isinstance(fn, ast.FunctionDef)}
+    module_names = {name: set() for name in definitions}
+    returns_module = set()
+
+    def module_result(node, scope):
+        if isinstance(node, ast.Name):
+            return node.id in module_names[scope] or imported_path(node) == bce
+        if isinstance(node, ast.Attribute):
+            return imported_path(node) == bce
+        if isinstance(node, ast.Call):
+            return imported_path(node.func) == bce or (
+                isinstance(node.func, ast.Name) and node.func.id in returns_module
+            )
+        if isinstance(node, ast.IfExp):
+            return module_result(node.body, scope) or module_result(node.orelse, scope)
+        if isinstance(node, ast.Subscript):
+            return module_result(node.value, scope)
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return any(module_result(item, scope) for item in node.elts)
+        if isinstance(node, ast.BoolOp):
+            return any(module_result(item, scope) for item in node.values)
+        return False
+
+    def source_count():
+        return len(returns_module) + sum(len(names) for names in module_names.values())
+
+    previous = -1
+    while previous != source_count():
+        previous = source_count()
+        for scope, fn in definitions.items():
+            for node in ast.walk(fn):
+                if isinstance(node, (ast.Assign, ast.AnnAssign)) and module_result(node.value, scope):
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    module_names[scope].update(t.id for t in targets if isinstance(t, ast.Name))
+                elif isinstance(node, ast.Return) and module_result(node.value, scope):
+                    returns_module.add(scope)
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+                    name = node.func.id
+                    if name in definitions:
+                        params = definitions[name].args
+                        for arg, param in zip(node.args, params.posonlyargs + params.args):
+                            if module_result(arg, scope):
+                                module_names[name].add(param.arg)
+                        for kw in node.keywords:
+                            if kw.arg and module_result(kw.value, scope):
+                                module_names[name].add(kw.arg)
+
+    for scope, fn in definitions.items():
+        for node in ast.walk(fn):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                require(not module_result(node.func.value, scope), node)
+
     def check(node, local):
         if node is None:
             return
@@ -1447,7 +1501,30 @@ def test_c5_pure_tensor_loss_module(build_loss, weighted):
     '''))
 
     # 所有反例僅送入 AST，不匯入、不編譯執行，也不觸碰反例中的路徑。
+    _c5_check_loss_source(dedent('''
+        from torch.nn import BCEWithLogitsLoss as BCE
+        def example(x):
+            y = x.float()
+            loss = BCE(pos_weight=y.to(dtype=x.dtype))
+            alias = loss
+            return alias
+    '''))
     bad_modules = [
+        'import torch\ndef helper():\n    return torch.nn.BCEWithLogitsLoss().float()',
+        'import torch as t\ndef helper():\n    loss = t.nn.BCEWithLogitsLoss()\n'
+        '    return loss.to(dtype=t.float32)',
+        'from torch.nn import BCEWithLogitsLoss as BCE\ndef helper():\n'
+        '    obj = BCE()\n    alias = obj\n    return alias.double()',
+        'from torch.nn import BCEWithLogitsLoss as BCE\ndef helper(x):\n'
+        '    obj = BCE() if x is None else x\n    return obj.float()',
+        'from torch.nn import BCEWithLogitsLoss as BCE\ndef make():\n    return BCE()\n'
+        'def helper():\n    return make().float()',
+        'from torch.nn import BCEWithLogitsLoss as BCE\ndef cast(x):\n    return x.float()\n'
+        'def helper():\n    return cast(BCE())',
+        'from torch.nn import BCEWithLogitsLoss as BCE\ndef cast(x):\n    return x.float()\n'
+        'def helper():\n    return cast(x=BCE())',
+        'from torch.nn import BCEWithLogitsLoss as BCE\ndef helper():\n'
+        '    return [BCE()][0].float()',
         good + '\ndef helper():\n    raise NotImplementedError\n',
         stub + '\ndef helper(x):\n    return x\n',
         stub.replace('build_loss', 'helper'),
