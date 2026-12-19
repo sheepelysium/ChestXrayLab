@@ -47,6 +47,17 @@ def build_loss(monkeypatch):
         (dataset.ChestXrayDataset, '__init__'),
         (torch.utils.data.DataLoader, '__init__'),
         (torch, 'load'),
+        (torch, 'from_file'),
+        (torch.UntypedStorage, 'from_file'),
+        (torch.storage.TypedStorage, 'from_file'),
+        (np, 'memmap'),
+        (np, 'loadtxt'),
+        (np, 'genfromtxt'),
+        (pd, 'read_table'),
+        (pd, 'read_json'),
+        (pd, 'read_fwf'),
+        (pd, 'read_excel'),
+        (pd, 'read_feather'),
         (torch.serialization, 'load'),
         (torch.jit, 'load'),
         (torch.nn.Module, 'load_state_dict'),
@@ -673,3 +684,131 @@ def test_c3_validate_each_call_after_valid_input(build_loss, weighted, invalid):
         torch.testing.assert_close(criterion.pos_weight, weight.new_tensor([2.0]))
     else:
         assert criterion.pos_weight is None
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+@pytest.mark.parametrize(
+    ('n_rows', 'positive_counts', 'expected_ratios'),
+    [
+        pytest.param(100, [1, 99], [99.0, 1.0 / 99.0], id='blind-100'),
+        pytest.param(100, [99, 1], [1.0 / 99.0, 99.0], id='blind-100-reversed'),
+        pytest.param(77706, [1], [77705.0], id='train-single-rare-positive'),
+        pytest.param(77706, [77705], [1.0 / 77705.0], id='train-single-rare-negative'),
+        pytest.param(
+            77706, [1, 77705], [77705.0, 1.0 / 77705.0], id='train-extremes'
+        ),
+        pytest.param(
+            77706, [77705, 1], [1.0 / 77705.0, 77705.0], id='train-extremes-reversed'
+        ),
+        pytest.param(
+            77706,
+            [2, 38853, 77704],
+            [38852.0, 1.0, 1.0 / 38852.0],
+            id='train-two-minority-examples',
+        ),
+        pytest.param(
+            77706,
+            [77703, 1, 3, 77705],
+            [3.0 / 77703.0, 77705.0, 77703.0 / 3.0, 1.0 / 77705.0],
+            id='train-interleaved-extremes',
+        ),
+    ],
+)
+def test_c1_unclipped_extreme_ratios_and_bce(build_loss, dtype, n_rows, positive_counts, expected_ratios):
+    """驗收標準 1：百筆盲寫案例與完整訓練集規模的極端比例均按欄保留，並用於平均 BCE。"""
+    columns = len(positive_counts)
+    targets = torch.zeros((n_rows, columns), dtype=dtype)
+    for col, count in enumerate(positive_counts):
+        if col % 2:
+            targets[-count:, col] = 1
+        else:
+            targets[:count, col] = 1
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=True)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    weight = criterion.pos_weight
+    assert isinstance(weight, torch.Tensor)
+    assert weight.is_floating_point()
+    assert weight.device == targets.device
+    assert weight.shape == (columns,)
+    assert torch.isfinite(weight).all().item()
+    expected = torch.tensor(expected_ratios, dtype=torch.float64, device=targets.device)
+    torch.testing.assert_close(weight.double(), expected, rtol=1e-6, atol=0.0)
+    _assert_targets_unchanged(targets, original)
+
+    # 使用獨立小批次，讓每欄都有正負樣本，且微小權重的梯度也能單獨驗證。
+    labels = torch.tensor([[1.0] * columns, [0.0] * columns], dtype=torch.float64)
+    scores = [
+        [(-1.0 if col % 2 else 1.0) * (col + 1) / 2.0 for col in range(columns)],
+        [(1.0 if col % 2 else -1.0) * (col + 2) / 3.0 for col in range(columns)],
+    ]
+    logits = torch.tensor(scores, dtype=torch.float64, requires_grad=True)
+    terms = []
+    gradients = [[], []]
+    for col, ratio in enumerate(expected_ratios):
+        positive_score = scores[0][col]
+        negative_score = scores[1][col]
+        terms.append(ratio * math.log1p(math.exp(-positive_score)))
+        terms.append(math.log1p(math.exp(negative_score)))
+        gradients[0].append(-ratio / (1.0 + math.exp(positive_score)) / (2 * columns))
+        gradients[1].append(1.0 / (1.0 + math.exp(-negative_score)) / (2 * columns))
+
+    loss = criterion(logits, labels)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.requires_grad
+    assert loss.item() == pytest.approx(math.fsum(terms) / (2 * columns), rel=1e-6, abs=0.0)
+    loss.backward()
+    assert isinstance(logits.grad, torch.Tensor)
+    assert logits.grad.shape == (2, columns)
+    torch.testing.assert_close(
+        logits.grad, torch.tensor(gradients, dtype=torch.float64), rtol=1e-6, atol=0.0
+    )
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+@pytest.mark.parametrize('rare_first', [True, False])
+def test_c1_extreme_ratios_across_call_and_row_order(build_loss, dtype, rare_first):
+    """驗收標準 1：跨呼叫、列序及欄序切換時，極端正類權重仍按當次標籤計算且不裁切。"""
+    rare = torch.zeros((77706, 1), dtype=dtype)
+    rare[-1, 0] = 1
+    common = 1 - rare
+    cases = [
+        (rare, [77705.0]),
+        (common, [1.0 / 77705.0]),
+        (torch.cat((rare, common), dim=1), [77705.0, 1.0 / 77705.0]),
+        (torch.cat((common, rare), dim=1).flip(0), [1.0 / 77705.0, 77705.0]),
+    ]
+    if not rare_first:
+        cases.reverse()
+    results = []
+    for targets, ratios in cases:
+        original = targets.clone()
+        criterion = build_loss(targets, weighted=True)
+        results.append((criterion, targets, original, ratios))
+        for previous, supplied, snapshot, expected_ratios in results:
+            assert isinstance(previous, torch.nn.BCEWithLogitsLoss)
+            assert previous.reduction == 'mean'
+            assert previous.weight is None
+            weight = previous.pos_weight
+            assert isinstance(weight, torch.Tensor)
+            assert weight.is_floating_point()
+            assert weight.device == supplied.device
+            assert weight.shape == (len(expected_ratios),)
+            expected = torch.tensor(expected_ratios, dtype=torch.float64, device=supplied.device)
+            torch.testing.assert_close(weight.double(), expected, rtol=1e-6, atol=0.0)
+            _assert_targets_unchanged(supplied, snapshot)
+
+            labels = torch.ones((1, len(expected_ratios)), dtype=torch.float64)
+            logits = torch.full_like(labels, -1.25)
+            loss = previous(logits, labels)
+            assert isinstance(loss, torch.Tensor)
+            assert loss.is_floating_point()
+            assert loss.shape == ()
+            expected_loss = math.fsum(expected_ratios) * math.log1p(math.exp(1.25)) / len(expected_ratios)
+            assert loss.item() == pytest.approx(expected_loss, rel=1e-6, abs=0.0)
