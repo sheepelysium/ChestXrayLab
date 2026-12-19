@@ -85,6 +85,7 @@ def _prepare(tmp_path, data, curves=True):
 
 
 def _write_report(run, output):
+    source = json.loads((run / 'history.json').read_text(encoding='utf-8'))
     forbidden = {
         ('chestxraylab.train', 'fit'),
         ('chestxraylab.train', 'evaluate'),
@@ -155,6 +156,7 @@ def _write_report(run, output):
         finally:
             sys.setprofile(previous)
             assert not calls, f'禁止的外部程序、訓練或官方 test 評估呼叫：{calls}'
+    _assert_fixed_report(source, run, output)
 
 
 def _visible(raw):
@@ -947,3 +949,75 @@ def test_c4_nonmedical_validation_only(tmp_path):
             if any(re.search(test_label, cell) for cell in cells):
                 assert not any(_numbers(cell) for cell in cells), '表格列出官方測試成績'
     assert re.search(r'(?:val(?:idation)?|驗證)[^\n]{0,30}auroc|auroc[^\n]{0,30}(?:val(?:idation)?|驗證)', plain)
+
+
+def _assert_fixed_report(data, run, output):
+    # 對所有原有成功情境核對可見文字和完整欄位，額外段落也會失敗。
+    curve = Path(os.path.relpath(run / 'curves.png', output.parent)).as_posix()
+    expected = [
+        '# M2 Linear Probe', '', '非醫療用途', '',
+        f"- 模型：{data['config']['backbone']}",
+        '- 策略：Linear Probe（凍結骨幹）', '- 種子：42',
+        f"- 可訓練參數：{data['trainable_parameters']}",
+        f"- 總參數：{data['total_parameters']}",
+        '- 訓練影像：77706', '- 驗證影像：8783',
+        f"- 最佳 epoch：{data['best_epoch']}",
+        f"- 最佳 val macro AUROC：{data['best_val_macro_auroc']:.6f}", '',
+        '| Epoch | Train loss | Val loss | Val macro AUROC | 耗時（含驗證，秒） | GPU 記憶體峰值（GiB） |',
+        '|---:|---:|---:|---:|---:|---:|',
+    ]
+    for row in data['history']:
+        cells = [str(row['epoch']), *(format(row[key], '.6f') for key in EPOCH_FIELDS[1:])]
+        expected.append('| ' + ' | '.join(cells) + ' |')
+    expected.extend(['', f'![訓練曲線]({curve})'])
+    assert output.read_text(encoding='utf-8').splitlines() == expected
+
+
+def test_c1_close_scores_before_rounding(tmp_path):
+    """驗收標準 1、2、4：顯示同分仍選原始最高分，額外欄位不轉錄。"""
+    data = _three_history()
+    data['history'][2]['val_macro_auroc'] = data['best_val_macro_auroc'] = 0.8400000001
+    data['best_epoch'] = 3
+    data['note'] = '官方測試集 0.88\n本片可見心臟擴大'
+    data['history'][0]['train_seconds'] = 115
+    data['history'][0]['train_loss'] = 0.58293781
+    data['history'][1]['epoch_seconds'] = 118.33456789
+    data['history'][1]['gpu_peak_gb'] = 3.43219871
+    _report(tmp_path, data)
+
+
+@pytest.mark.parametrize(('path', 'value', 'message'), [
+    ('config.seed', 41, 'seed 必須為 42'),
+    ('config.limit', 0, 'limit 必須為 null'),
+    ('train_images', 77705, 'train_images 必須為 77706'),
+    ('val_images', 8782, 'val_images 必須為 8783'),
+    ('strategy', 'lora', 'strategy 必須為 linear_probe'),
+    ('strategy', 'unknown', 'strategy 必須為 linear_probe'),
+    ('config.backbone', 'model\n官方測試集 0.88', 'backbone 格式錯誤'),
+    ('config.backbone', '[x](url)', 'backbone 格式錯誤'),
+    ('config.backbone', '', 'backbone 格式錯誤'),
+    ('best_epoch', 1, 'best_epoch 必須為首次最高分輪次'),
+    ('best_val_macro_auroc', 0.8400000001, 'best_val_macro_auroc 必須等於最高分'),
+    ('best_val_macro_auroc', 0.8399999999, 'best_val_macro_auroc 必須等於最高分'),
+])
+def test_c3_exact_reason(tmp_path, path, value, message):
+    """驗收標準 3：只指出實際違規欄位，包含小於顯示精度的差異。"""
+    data = _three_history()
+    target = data['config'] if path.startswith('config.') else data
+    target[path.split('.')[-1]] = value
+    assert _reject(tmp_path, data) == message
+
+
+@pytest.mark.parametrize('payload', [b'', b'not an image', PNG[:42],
+                                    b'GIF89a\x01\x00\x01\x00\x80\x00\x00'
+                                    b'\x00\x00\x00\xff\xff\xff,\x00\x00\x00\x00'
+                                    b'\x01\x00\x01\x00\x00\x02\x02D\x01\x00;'],
+                         ids=['empty', 'non-image', 'truncated-pixels', 'gif'])
+def test_c3_png_required(tmp_path, payload):
+    """驗收標準 3：拒絕空檔、損壞的像素資料及其他格式，保留原報告。"""
+    run, output = _prepare(tmp_path, _history())
+    (run / 'curves.png').write_bytes(payload)
+    output.write_bytes(b'previous')
+    with pytest.raises(ValueError, match=r'(?i)png|曲線|curve'):
+        _write_report(run, output)
+    assert output.read_bytes() == b'previous'
