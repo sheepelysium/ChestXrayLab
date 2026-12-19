@@ -1485,3 +1485,127 @@ def test_c3_multilayer_lora_immediate_mode_groups_and_gradient_paths(
         for projection in ('q_proj', 'v_proj'):
             _assert_gradients(adapters[index, projection])
     assert all(p.grad is None for p in original)
+
+
+def _t03_serial_hook(*args, **kwargs):
+    return None
+
+
+def _t03_archive(model):
+    from io import BytesIO
+
+    stream = BytesIO()
+    torch.save(
+        (model, [vars(m) for m in model.modules()], vars(model.backbone.config)),
+        stream,
+    )
+    return stream.getvalue()
+
+
+def _t03_check_archive(model, monkeypatch, strategy, populated, **options):
+    from torch.utils.hooks import RemovableHandle
+
+    config = model.backbone.config
+    modules = tuple(model.modules())
+    handles = []
+    if populated:
+        model.head.register_buffer('t03_buffer', torch.arange(3), persistent=False)
+        model.backbone.t03_extra = {'nested': [{'values': [1, 2]}]}
+        for module in modules:
+            for kind in (
+                'forward_pre', 'forward', 'full_backward_pre', 'full_backward',
+                'state_dict_pre', 'state_dict_post', 'load_state_dict_pre',
+                'load_state_dict_post',
+            ):
+                register = getattr(module, f'register_{kind}_hook')
+                handles.append(register(_t03_serial_hook))
+
+    registries = [
+        (m, key, reg, tuple(reg.items()))
+        for m in modules
+        for key, reg in vars(m).items()
+        if 'hook' in key and isinstance(reg, dict)
+    ]
+    before = _t03_archive(model)
+    params = _t03_parameter_state(model)
+    targets = {
+        id(obj) for obj in (*modules, config, *model.parameters(), *model.buffers())
+    }
+    registry_ids = {id(reg) for _, _, reg, _ in registries}
+    events = []
+
+    def watch(cls, key):
+        original = getattr(cls, key)
+
+        def record(obj, *args, **kwargs):
+            if id(obj) in targets:
+                events.append((type(obj).__name__, key, args[:1]))
+            return original(obj, *args, **kwargs)
+
+        monitor.setattr(cls, key, record)
+
+    remove = RemovableHandle.remove
+
+    def watch_remove(handle):
+        if id(handle.hooks_dict_ref()) in registry_ids:
+            events.append(('remove', handle.id))
+        return remove(handle)
+
+    with monkeypatch.context() as monitor:
+        for cls in (torch.nn.Module, type(config), torch.Tensor, torch.nn.Parameter):
+            for key in ('__setattr__', '__delattr__'):
+                watch(cls, key)
+        for key in dir(torch.nn.Module):
+            if key.startswith(('register_', '_register_')) and key.endswith('_hook'):
+                watch(torch.nn.Module, key)
+        monitor.setattr(RemovableHandle, 'remove', watch_remove)
+        parameter_events = _t03_watch_parameter_changes(model, monitor)
+        _t03_assert_rejected_without_changes(
+            model, monkeypatch, strategy,
+            **{'head_lr': HEAD_LR, 'backbone_lr': BACKBONE_LR, **options},
+        )
+
+    assert not events, (strategy, options, events)
+    assert not parameter_events, (strategy, options, parameter_events)
+    assert model.backbone.config is config
+    _t03_assert_parameter_state(model, params)
+    for module, key, registry, entries in registries:
+        assert getattr(module, key) is registry, key
+        assert tuple(registry) == tuple(k for k, _ in entries), key
+        for k, callback in entries:
+            assert registry[k] is callback, (key, k)
+    assert _t03_archive(model) == before, (strategy, options, populated)
+    for handle in handles:
+        registry = handle.hooks_dict_ref()
+        assert id(registry) in registry_ids and handle.id in registry
+        handle.remove()
+        assert handle.id not in registry
+
+
+def test_c3_missing_projection_archive(model, monkeypatch):
+    """驗收標準 3：缺少投影時保留所有模組設定、張量及各類 hook。"""
+    for populated in (False, True):
+        for projection in ('q_proj', 'v_proj'):
+            case = deepcopy(model)
+            attention = next(
+                m for m in case.backbone.modules() if projection in m._modules
+            )
+            delattr(attention, projection)
+            _t03_check_archive(case, monkeypatch, 'lora', populated)
+
+
+def test_c4_rejection_archive(model, monkeypatch):
+    """驗收標準 4：非法設定及未知策略不得改寫模型或增刪 hook。"""
+    for populated in (False, True):
+        for strategy in ('linear_probe', 'full', 'lora'):
+            for options in (
+                {'backbone_lr': 0.0},
+                {'backbone_lr': HEAD_LR},
+                {'backbone_lr': 0.002, 'rank': 2, 'alpha': 4},
+                {'rank': 0},
+                {'alpha': 0},
+            ):
+                _t03_check_archive(
+                    deepcopy(model), monkeypatch, strategy, populated, **options
+                )
+        _t03_check_archive(deepcopy(model), monkeypatch, 'unknown', populated)
