@@ -353,11 +353,30 @@ def _monitor_changes(model, monkeypatch):
             events.append((modules[id(target)], 'inject_adapter'))
         return inject_adapter(tuner, *args, **kwargs)
 
+    # 任何驗證失敗都須在寫入前發現，即使指定值與舊值相同亦然。
+    owners = {id(obj) for obj in (
+        *model.modules(), *model.parameters(), *model.buffers(), model.backbone.config,
+    )}
+
+    def watch_write(cls, operation):
+        previous = getattr(cls, operation)
+
+        def record(owner, *args, **kwargs):
+            if id(owner) in owners:
+                events.append((type(owner).__name__, operation, args[:1]))
+            return previous(owner, *args, **kwargs)
+
+        monkeypatch.setattr(cls, operation, record)
+
     original_requires_grad = requires_grad
     monkeypatch.setattr(torch.nn.Module, '__setattr__', record_module_setattr)
     monkeypatch.setattr(torch.nn.Parameter, '__setattr__', record_parameter_setattr)
     monkeypatch.setattr(torch.nn.Parameter, 'requires_grad_', record_requires_grad)
     monkeypatch.setattr(BaseTuner, 'inject_adapter', record_injection)
+    for cls in (torch.nn.Module, type(model.backbone.config), torch.Tensor, torch.nn.Parameter):
+        for operation in ('__setattr__', '__delattr__'):
+            watch_write(cls, operation)
+    watch_write(torch.nn.Parameter, 'requires_grad_')
     return events
 
 
@@ -642,6 +661,7 @@ def _t03_assert_rejected_without_changes(model, monkeypatch, strategy, **options
         monitor.setattr(torch.nn.Module, '__delattr__', watch_deletion)
         watch_registration('register_forward_hook')
         watch_registration('register_forward_pre_hook')
+        _t03_watch_temporary_behavior(model, monitor, events)
         with pytest.raises(ValueError):
             configure_strategy(model, strategy, **options)
 
@@ -1862,7 +1882,7 @@ def test_c4_invalid_options_complete_archive(model, monkeypatch, strategy, popul
 @pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
 def test_c4_unknown_names_complete_archive(model, monkeypatch, populated):
     """驗收標準 4：未知策略及空字串在各種合法設定下均不得增刪模型屬性或修改設定。"""
-    for strategy in ('unknown', 'partial', ''):
+    for strategy in ('unknown', 'partial', '', 'FULL', 'LoRA', ' linear_probe ', 'full ', ' lora'):
         for training in (True, False):
             for options in ({}, {'rank': 8, 'alpha': 16}, {'rank': 2, 'alpha': 4}):
                 case = deepcopy(model)
@@ -2226,8 +2246,12 @@ def _t03_assert_registry_rejection(model, strategy, populated, options):
             module.register_full_backward_hook(lambda module, grad_in, grad_out: None)
         events.clear()
     kwargs = {'head_lr': HEAD_LR, 'backbone_lr': BACKBONE_LR, **options}
-    with pytest.raises(ValueError):
-        configure_strategy(model, strategy, **kwargs)
+    with pytest.MonkeyPatch.context() as monitor:
+        writes = _monitor_changes(model, monitor)
+        _t03_watch_temporary_behavior(model, monitor, writes)
+        with pytest.raises(ValueError):
+            configure_strategy(model, strategy, **kwargs)
+        assert not writes, (strategy, kwargs, writes)
     assert not events, (strategy, kwargs, events)
 
 
@@ -2593,6 +2617,8 @@ def _t03_immediate_contract(
     _t03_assert_original_weights(model, original_backbone + original_head, adapters)
 
     if strategy == 'linear_probe':
+        assert model.training is training
+        assert all(module.training is training for module in model.head.modules())
         assert all(module.training is False for module in model.backbone.modules())
     else:
         assert all(module.training is training for module in model.modules())
