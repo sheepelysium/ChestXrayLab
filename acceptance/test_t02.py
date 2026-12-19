@@ -966,6 +966,100 @@ def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, inv
         with pytest.raises(ValueError):
             build_loss(supplied, weighted=weighted)
 
+    import huggingface_hub
+    import safetensors
+    import safetensors.torch
+    import safetensors.numpy
+    import numpy as np
+    import pandas as pd
+    from PIL import Image
+
+    import chestxraylab
+    from chestxraylab import data, dataset, models, split, train, train_step
+
+    entries = [
+        (builtins, 'open'),
+        (io, 'open'),
+        (_io, 'open'),
+        (_io, 'FileIO'),
+        (_io, 'open_code'),
+        (io, 'open_code'),
+        (io, 'FileIO'),
+        (os, 'open'),
+        (os, 'fdopen'),
+        (os, 'read'),
+        (sys.modules[os.name], 'open'),
+        (sys.modules[os.name], 'read'),
+        *[(mod, name) for mod in (sqlite3, sqlite3.dbapi2, _sqlite3) for name in ('connect', 'Connection')],
+        (Path, 'open'),
+        (Path, 'read_text'),
+        (Path, 'read_bytes'),
+        (pd, 'read_csv'),
+        (pd, 'read_parquet'),
+        (pd, 'read_pickle'),
+        (np, 'load'),
+        (np, 'fromfile'),
+        (Image, 'open'),
+        (data, 'load_metadata'),
+        (data, 'load_official_lists'),
+        (data, 'load_bboxes'),
+        (data, 'load_drain_annotations'),
+        (split, 'load_split'),
+        (dataset, 'load_split_frame'),
+        (dataset.ChestXrayDataset, '__init__'),
+        (torch.utils.data.DataLoader, '__init__'),
+        (torch, 'load'),
+        (torch, 'from_file'),
+        (torch._C, 'PyTorchFileReader'),
+        (torch._C, 'import_ir_module'),
+        (torch.serialization, '_open_file'),
+        (torch.serialization, '_open_zipfile_reader'),
+        (safetensors, 'safe_open'),
+        (safetensors.torch, 'safe_open'),
+        (safetensors.torch, 'load_file'),
+        (safetensors.numpy, 'safe_open'),
+        (safetensors.numpy, 'load_file'),
+        (torch.UntypedStorage, 'from_file'),
+        (torch.storage.TypedStorage, 'from_file'),
+        (np, 'memmap'),
+        (np, 'loadtxt'),
+        (np, 'genfromtxt'),
+        (pd, 'read_table'),
+        (pd, 'read_json'),
+        (pd, 'read_fwf'),
+        (pd, 'read_excel'),
+        (pd, 'read_feather'),
+        (torch.serialization, 'load'),
+        (torch.jit, 'load'),
+        (torch.nn.Module, 'load_state_dict'),
+        (models, 'build_linear_probe'),
+        (models, 'load_normalization'),
+        (models.ChestXrayClassifier, '__init__'),
+        (models.AutoModel, 'from_pretrained'),
+        (models.AutoImageProcessor, 'from_pretrained'),
+        (torch.hub, 'load'),
+        (torch.hub, 'load_state_dict_from_url'),
+        (torch.hub, 'download_url_to_file'),
+        (huggingface_hub, 'hf_hub_download'),
+        (huggingface_hub, 'snapshot_download'),
+        (urllib.request, 'urlopen'),
+        (urllib.request, 'urlretrieve'),
+        (socket, 'create_connection'),
+        (socket, 'getaddrinfo'),
+        (socket.socket, 'connect'),
+        (socket.socket, 'connect_ex'),
+        (subprocess, 'Popen'),
+        (os, 'system'),
+        (train, 'make_loader'),
+        (train, 'fit'),
+        (train_step, 'train_step'),
+        (torch.Tensor, 'backward'),
+        (torch.autograd, 'backward'),
+        (torch.autograd, 'grad'),
+    ]
+    if hasattr(train, 'train_step'):
+        entries.append((train, 'train_step'))
+    comprehensive = entries
     entries = [(_io, 'open_code'), (io, 'open_code'), (_io, 'open'), (_io, 'FileIO'), (torch.autograd, 'grad')]
     entries.extend([
         (torch._C, 'PyTorchFileReader'),
@@ -982,6 +1076,7 @@ def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, inv
         and issubclass(cls, torch.optim.Optimizer)
     )
 
+    entries = list(dict.fromkeys([*comprehensive, *entries]))
     for owner, name in entries:
         entry = f'{owner.__name__}.{name}'
         escaped = []
@@ -1136,7 +1231,8 @@ def _c5_check_loss_source(source):
 
     tree = ast.parse(source)
     tensor_ops = set(
-        'sum mean count_nonzero numel isfinite isnan isinf is_floating_point '
+        'isin logical_xor sum mean count_nonzero numel isfinite isnan isinf is_floating_point '
+        'amax amin min max allclose isclose square pow reciprocal nonzero '
         'all any eq ne gt ge lt le logical_and logical_or logical_not '
         'add sub subtract mul multiply div divide true_divide neg negative abs absolute '
         'greater greater_equal less less_equal not_equal eq clone detach squeeze unsqueeze '
@@ -1499,3 +1595,62 @@ def test_c5_static_rejection_before_import(build_loss, monkeypatch, weighted):
             fixture.close()
         assert rejected == [(forbidden_source, error.value)]
         assert calls == []
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+def test_c5_binary_validation_tensor_spellings(build_loss, weighted):
+    """驗收標準 5：允許純張量二元檢查的函式與方法拼寫，兩模式均建立正確的平均 BCE。"""
+    from textwrap import dedent
+
+    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1], [0, 1]])
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=weighted)
+    _assert_targets_unchanged(targets, original)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (2,)
+        expected = torch.tensor([4.0, 0.25], dtype=torch.float64)
+        torch.testing.assert_close(weight.double(), expected, rtol=1e-6, atol=0.0)
+    else:
+        assert criterion.pos_weight is None
+
+    logits = torch.zeros_like(targets, dtype=torch.float32)
+    loss = criterion(logits, targets.float())
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.item() == pytest.approx(math.log(2), rel=1e-6)
+
+    # 僅將合法原始碼交給靜態檢查器，不執行片段。
+    for expression in (
+        'torch.isin(x, allowed)',
+        'x.isin(allowed)',
+        'torch.logical_xor(torch.eq(x, 0), torch.eq(x, 1))',
+        'x.eq(0).logical_xor(x.eq(1))',
+    ):
+        source = dedent(f'''
+            import torch
+
+            def example(x: torch.Tensor, *, weighted: bool):
+                if x.ndim != 2 or x.numel() == 0:
+                    raise ValueError('shape')
+                allowed = torch.tensor([0, 1], dtype=x.dtype, device=x.device)
+                valid = {expression}
+                if not torch.isfinite(x).all() or not valid.all():
+                    raise ValueError('labels')
+                if not weighted:
+                    return torch.nn.BCEWithLogitsLoss(reduction='mean')
+                positive = x.sum(dim=0, dtype=torch.float32)
+                negative = torch.sub(x.size(0), positive)
+                if positive.eq(0).any() or negative.eq(0).any():
+                    raise ValueError('class')
+                ratio = torch.true_divide(negative, positive)
+                return torch.nn.BCEWithLogitsLoss(pos_weight=ratio, reduction='mean')
+        ''')
+        _c5_check_loss_source(source)
