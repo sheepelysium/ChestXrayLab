@@ -30,6 +30,10 @@ def _assert_scores(actual, expected):
         ((640, 255, 1, 1), 0),
         ((128, 768, 1, 1), 0),
         ((630, 250, 20, 12), 1),
+        ((641, 250, 20, 12), 0),
+        ((630, 257, 20, 12), 0),
+        ((640, 250, 20, 12), 1),
+        ((630, 256, 20, 12), 1),
     ],
 )
 def test_c1_row_major_tie_and_boundaries(box, hits):
@@ -63,6 +67,9 @@ def test_c1_same_row_tie_and_all_zero(heatmap, box, hits):
         (np.array([[-5.0, -4.0, -1.0]]), (853.3, 512, 0.1, 1), 1),
         (np.array([[7.0]]), (512, 512, 1, 1), 1),
         (np.array([[7.0]]), (0, 0, 1, 1), 0),
+        (np.array([[0, 0], [0, 9]]), (0, 0, 1024, 1024), 1),
+        (np.array([[9], [0], [0]]), (511, 170.6, 2, 0.1), 1),
+        (np.array([[7.0]]), (500, 512, 30, 0.01), 1),
     ],
 )
 def test_c1_grid_center_projection(heatmap, box, hits):
@@ -194,7 +201,7 @@ def test_c3_invalid_required_heatmap(invalid):
     """驗收標準 3：有標框的熱力圖須為非空二維有限實數陣列。"""
     other = ('image_b', 'Mass')
     heatmaps = {KEY: np.array([[1.0]]), other: invalid}
-    boxes = {KEY: [(512, 512, 1, 1)], other: [(0, 0, 1024, 1024)]}
+    boxes = {KEY: [(512, 512, 1, 1)], other: [(512, 512, 1, 1)]}
     with pytest.raises(ValueError):
         pointing_game(heatmaps, boxes)
 
