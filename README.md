@@ -17,7 +17,7 @@
 
 ## 工程進度
 
-[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 報告等候正式機成果。加權 BCE、三種微調策略、胸管統計與獨立拍攝方式基線仍待鎖定前審查通過，後續共用訓練流程依賴前兩項。正式實驗、模型比較及最終 test 皆未執行。詳見[驗收紀錄與待處理項目](reports/AI-Flow.md#本次合計)。
+[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 報告等候正式機成果。加權 BCE、三種微調策略、胸管統計與獨立拍攝方式基線已通過鎖定前規格審查，尚未鎖定或實作。共用訓練流程依賴前兩項。正式實驗、模型比較及最終 test 皆未執行。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
 
 ## 資料
 
