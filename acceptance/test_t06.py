@@ -841,3 +841,250 @@ def test_c4_four_patients_partial_draws_and_paired_percentiles(monkeypatch):
     _assert_estimate(result['difference'], 0)
     _assert_count(result['valid'], 3)
     _assert_interval(result['interval'], [-0.65, -1 / 60])
+
+
+@pytest.mark.parametrize(
+    ('train_views', 'train_targets', 'views'),
+    [
+        (['PA', 'AP'], [[1, 0]], ['PA']),
+        (['PA'], [[1, 0], [0, 1]], ['PA']),
+        (
+            ['PA', 'AP', 'PA', 'AP', 'PA'],
+            [[1, 0], [0, 1], [0, 0], [1, 1]],
+            ['PA', 'AP'],
+        ),
+        (
+            ['AP', 'PA', 'AP', 'PA'],
+            [[0, 1], [1, 0], [1, 1], [0, 0], [1, 0]],
+            ['PA', 'AP'],
+        ),
+    ],
+    ids=['extra-view', 'extra-target', 'interleaved-extra-view', 'interleaved-extra-target'],
+)
+def test_c3_reject_misaligned_training_rows(train_views, train_targets, views):
+    """驗收標準 3：訓練拍攝方式與標籤列數不符時，兩個方向皆須拒絕。"""
+    with pytest.raises(ValueError):
+        view_baseline(train_views, train_targets, views)
+
+
+@pytest.mark.parametrize(
+    ('train_views', 'train_targets'),
+    [
+        ([], np.empty((0, 2))),
+        (['PA', 'AP'], [[], []]),
+        (['PA', 'AP'], [1, 0]),
+        (['PA', 'AP'], [[[1, 0]], [[0, 1]]]),
+        (['PA', 'AP'], [[1, -1], [0, 1]]),
+        (['PA', 'AP'], [[1, 0], [2, 1]]),
+        (['PA', 'AP'], [[1, 0], [0.5, 1]]),
+        (['PA', 'AP'], [[1, 0], [0, float('nan')]]),
+        (['PA', 'AP'], [[float('inf'), 0], [0, 1]]),
+        (['PA', 'AP'], [[1, 0], [-float('inf'), 1]]),
+    ],
+    ids=[
+        'zero-rows', 'zero-columns', 'one-dimensional', 'three-dimensional',
+        'negative-label', 'above-one', 'fractional-label', 'nan',
+        'positive-infinity', 'negative-infinity',
+    ],
+)
+def test_c3_reject_invalid_training_target_matrix(train_views, train_targets):
+    """驗收標準 3：訓練標籤須為含資料的二維有限二元矩陣。"""
+    with pytest.raises(ValueError):
+        view_baseline(train_views, train_targets, ['PA', 'AP'])
+
+
+def _record_t06_patient_draws(monkeypatch):
+    original = bootstrap.patient_samples
+    monitor = _monitor_patient_samples(monkeypatch)
+    consumed = []
+
+    def record(*args, **kwargs):
+        for indices in original(*args, **kwargs):
+            consumed.append(indices.tolist())
+            yield indices
+
+    monitor.side_effect = record
+    return monitor, consumed
+
+
+def _assert_t06_patient_draws(monitor, consumed, expected_ids, expected_draws):
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == expected_ids
+    _assert_count(kwargs['draws'], len(expected_draws))
+    assert consumed == expected_draws
+
+
+@pytest.mark.parametrize('include_unannotated', [False, True])
+def test_c4_exact_seed42_shared_draw_sequence(monkeypatch, include_unannotated):
+    """驗收標準 4：排除未標影像後，共同消耗種子 42 的完整五輪索引。"""
+    scores = [0.8, 0.2, 0.1, 0.7]
+    drains = [1, 1, 0, 0]
+    patient_ids = ['Z', 'A', 'Z', 'A']
+    if include_unannotated:
+        scores = [0.99, 0.8, 0.2, 0.9, 0.1, 0.7, 0.01]
+        drains = [None, 1, 1, None, 0, 0, None]
+        patient_ids = ['X', 'Z', 'A', 'Z', 'Z', 'A', 'Y']
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall(scores, drains, patient_ids, threshold=0.5, draws=5)
+    _assert_t06_patient_draws(
+        monitor, consumed, ['Z', 'A', 'Z', 'A'],
+        [
+            [0, 2, 1, 3],
+            [1, 3, 0, 2],
+            [0, 2, 1, 3],
+            [0, 2, 1, 3],
+            [0, 2, 0, 2],
+        ],
+    )
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 3 if include_unannotated else 0)
+    _assert_group(
+        result['tube'], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[0.5, 0.95], valid=5,
+    )
+    _assert_group(
+        result['no_tube'], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[0.05, 0.5], valid=5,
+    )
+    _assert_estimate(result['difference'], 0)
+    _assert_count(result['valid'], 5)
+    _assert_interval(result['interval'], [0, 0.9])
+
+
+@pytest.mark.parametrize(
+    ('drain', 'present', 'absent'),
+    [(1, 'tube', 'no_tube'), (0, 'no_tube', 'tube')],
+)
+def test_c4_real_draws_single_patient_in_either_group(
+    monkeypatch, drain, present, absent,
+):
+    """驗收標準 4：單人僅有管或僅無管時，真實重抽只對非空組有效。"""
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall(
+        [0.9, 0.5, 0.2], [None, drain, drain], ['X', 'P', 'P'],
+        threshold=0.5, draws=5,
+    )
+    _assert_t06_patient_draws(monitor, consumed, ['P', 'P'], [[0, 1]] * 5)
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 1)
+    _assert_group(
+        result[present], images=2, patients=1, tp=1, fn=1,
+        recall=0.5, interval=[0.5, 0.5], valid=5,
+    )
+    _assert_group(
+        result[absent], images=0, patients=0, tp=0, fn=0,
+        recall=None, interval=[None, None], valid=0,
+    )
+    _assert_estimate(result['difference'], None)
+    _assert_count(result['valid'], 0)
+    _assert_interval(result['interval'], [None, None])
+
+
+@pytest.mark.parametrize(
+    ('scores', 'expected_tube', 'expected_no_tube', 'difference'),
+    [
+        ([0.8, 0.2], 1, 0, 1),
+        ([0.2, 0.8], 0, 1, -1),
+    ],
+)
+def test_c4_real_draws_one_patient_shared_by_both_groups(
+    monkeypatch, scores, expected_tube, expected_no_tube, difference,
+):
+    """驗收標準 4：同一病人同時有兩種胸管標記時，每輪均保留兩張影像。"""
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall(scores, [1, 0], ['P', 'P'], threshold=0.5, draws=5)
+    _assert_t06_patient_draws(monitor, consumed, ['P', 'P'], [[0, 1]] * 5)
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 0)
+    for name, recall in [('tube', expected_tube), ('no_tube', expected_no_tube)]:
+        _assert_group(
+            result[name], images=1, patients=1, tp=recall, fn=1 - recall,
+            recall=recall, interval=[recall, recall], valid=5,
+        )
+    _assert_estimate(result['difference'], difference)
+    _assert_count(result['valid'], 5)
+    _assert_interval(result['interval'], [difference, difference])
+
+
+@pytest.mark.parametrize(
+    ('drains', 'first_group', 'second_group', 'difference'),
+    [
+        ([1, 0], 'tube', 'no_tube', 1),
+        ([0, 1], 'no_tube', 'tube', -1),
+    ],
+)
+def test_c4_real_draws_disjoint_single_patient_groups(
+    monkeypatch, drains, first_group, second_group, difference,
+):
+    """驗收標準 4：兩組各一名不同病人時，末輪只計入首位病人所在組。"""
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall(
+        [0.8, 0.2], drains, ['Z', 'A'], threshold=0.5, draws=5,
+    )
+    _assert_t06_patient_draws(
+        monitor, consumed, ['Z', 'A'],
+        [[0, 1], [1, 0], [0, 1], [0, 1], [0, 0]],
+    )
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 0)
+    _assert_group(
+        result[first_group], images=1, patients=1, tp=1, fn=0,
+        recall=1, interval=[1, 1], valid=5,
+    )
+    _assert_group(
+        result[second_group], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[0, 0], valid=4,
+    )
+    _assert_estimate(result['difference'], difference)
+    _assert_count(result['valid'], 4)
+    _assert_interval(result['interval'], [difference, difference])
+
+
+@pytest.mark.parametrize(
+    ('drains', 'first_group', 'second_group', 'difference_interval'),
+    [
+        ([1, 1, 0, 0], 'tube', 'no_tube', [0, 0.4625]),
+        ([0, 0, 1, 1], 'no_tube', 'tube', [-0.4625, 0]),
+    ],
+)
+@pytest.mark.parametrize('monitored', [False, True])
+def test_c4_real_draws_disjoint_multiple_patients(
+    monkeypatch, drains, first_group, second_group, difference_interval, monitored,
+):
+    """驗收標準 4：不重疊多病人以真實抽樣計算有效輪數，監控前後結果一致。"""
+    if monitored:
+        monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall(
+        [0.99, 0.9, 0.1, 0.01, 0.8, 0.2],
+        [None, drains[0], drains[1], None, drains[2], drains[3]],
+        ['X', 'A', 'B', 'A', 'C', 'D'],
+        threshold=0.5, draws=5,
+    )
+    if monitored:
+        _assert_t06_patient_draws(
+            monitor, consumed, ['A', 'B', 'C', 'D'],
+            [
+                [0, 3, 2, 1],
+                [1, 3, 0, 2],
+                [0, 0, 2, 3],
+                [2, 3, 2, 3],
+                [2, 0, 3, 1],
+            ],
+        )
+    # 首組有效召回率為 0.5、0.5、1、0.5，次組五輪皆為 0.5。
+    # 第四輪只有次組有效，配對差值只使用其餘四輪。
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 2)
+    _assert_group(
+        result[first_group], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[0.5, 0.9625], valid=4,
+    )
+    _assert_group(
+        result[second_group], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[0.5, 0.5], valid=5,
+    )
+    _assert_estimate(result['difference'], 0)
+    _assert_count(result['valid'], 4)
+    _assert_interval(result['interval'], difference_interval)
