@@ -1355,6 +1355,10 @@ def _c5_check_loss_source(source):
             exc = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
             # 流程空殼只會直接拋出此例外，仍須執行正式介面並在鎖定前逐項失敗。
             if isinstance(node.exc, ast.Name) and node.exc.id == 'NotImplementedError':
+                stub = ast.parse(
+                    'def build_loss(train_targets, *, weighted):\n    raise NotImplementedError\n'
+                )
+                require(ast.dump(tree) == ast.dump(stub), node)
                 return
             require(isinstance(exc, ast.Name) and exc.id == 'ValueError', node)
             check(node.exc, local)
@@ -1419,6 +1423,8 @@ def test_c5_pure_tensor_loss_module(build_loss, weighted):
             return BCE(pos_weight=ratio if weighted else None, reduction='mean')
     ''')
     _c5_check_loss_source(good)
+    stub = 'def build_loss(train_targets, *, weighted):\n    raise NotImplementedError\n'
+    _c5_check_loss_source(stub)
     _c5_check_loss_source(dedent('''
         import torch
         import torch.nn as nn
@@ -1442,6 +1448,13 @@ def test_c5_pure_tensor_loss_module(build_loss, weighted):
 
     # 所有反例僅送入 AST，不匯入、不編譯執行，也不觸碰反例中的路徑。
     bad_modules = [
+        good + '\ndef helper():\n    raise NotImplementedError\n',
+        stub + '\ndef helper(x):\n    return x\n',
+        stub.replace('build_loss', 'helper'),
+        'import torch\n' + stub,
+        'import torch\ndef build_loss(train_targets, *, weighted):\n'
+        '    if False:\n        raise NotImplementedError\n'
+        '    return torch.nn.BCEWithLogitsLoss()\n',
         'import os',
         'import pathlib as torch',
         'import torch.serialization as serial',
