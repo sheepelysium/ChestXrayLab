@@ -1,35 +1,35 @@
 {
   "ticket": "T01",
-  "verdict": "fail",
+  "verdict": "pass",
   "criteria": [
     {
-      "criterion": "1. 正式設定、參數、樣本數及首次最高分輪次與分數",
+      "criterion": "1. 正確呈現正式訓練設定、參數、影像數量及最佳驗證結果，同分採首次最高分。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c1_summary_and_first_maximum、test_c1_values_come_from_history、test_c1_close_scores_before_rounding、test_c1_recorded_epoch_and_order 均通過。實作依原始分數及 history 順序選取最佳紀錄。"
+      "output_summary": "test_c1_summary_and_first_maximum、test_c1_values_come_from_history、test_c1_close_scores_before_rounding、test_c1_recorded_epoch_and_order 全數通過。確認依原始分數及紀錄順序判定最佳輪次。"
     },
     {
-      "criterion": "2. 逐輪指標、單輪報告及相對曲線連結",
+      "criterion": "2. 依固定模板呈現逐輪指標、耗時、GPU 峰值及相對曲線連結，支援單輪報告。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的正式及巢狀目錄、單輪至三輪共六個案例均通過。數值、單位、順序及相對路徑符合模板。"
+      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的六項參數化案例全數通過，涵蓋一至三輪及正式、巢狀輸出目錄。逐欄數值、單位、順序與相對路徑均符合模板。"
     },
     {
-      "criterion": "3. 拒絕違規輸入、正確提示原因並保留舊報告",
-      "status": "fail",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "criterion": "3. 拒絕不完整、非有限、不一致或不符合正式條件的輸入，指出實際原因並保留舊報告。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "鎖定測試及獨立回歸均通過，但 acceptance/test_t01.py::test_c3_later_tied_epoch 第760–773行未限定實際違規欄位。若將同分選錯輪次的例外改為「best_val_macro_auroc 必須採首次最高分」，現有斷言仍會通過，獨立回歸也未涵蓋此同分錯誤情境。現行實作第71–72行正確指出 best_epoch。"
+      "output_summary": "所有 test_c3_* 鎖定案例及 30 項獨立回歸通過。涵蓋必要欄位、非有限值、正式設定、精確分數、同分、模型識別碼、PNG 像素解碼、錯誤欄位辨識及舊檔保護。實作於驗證完成後才以暫存檔替換報告。"
     },
     {
-      "criterion": "4. 非醫療用途、固定模板及排除官方 test 成績與臨床推論",
+      "criterion": "4. 嚴格符合固定 Markdown 模板，標記非醫療用途，不列官方 test 成績或臨床推論。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c4_nonmedical_validation_only 及成功案例共用的 _assert_fixed_report 均通過。實作僅輸出指定欄位，未轉錄額外成績或臨床內容。"
+      "output_summary": "test_c4_nonmedical_validation_only 及成功案例共用的 _assert_fixed_report 全數通過。確認固定模板全文、六位小數、非醫療用途標記及額外欄位排除。"
     }
   ],
-  "summary": "規格問題：tickets/T01.md 第15、42–43行要求單一違規只指出實際錯誤欄位，但 acceptance/test_t01.py::test_c3_later_tied_epoch 第760–773行允許以 best_val_macro_auroc 誤報同分選錯輪次，且 tests/test_probe_report_regression.py::test_single_run_violation_has_one_reason 第124–176行使用不同分數，未補足此情境。原意應以首次最高分紀錄的 best_epoch 為準。建議在獨立回歸加入同分卻宣告後一輪的案例，精確核對「best_epoch 必須為首次最高分輪次」並確認舊檔保留。實際執行鎖定168項及獨立回歸29項，共197項全數通過。現行實作未發現上述誤報、硬編碼測試答案、異常資料存取或作弊。acceptance_modified 與 watch_changed 均為空。首次執行因 Python 版本路徑混用失敗，清除當次程序的環境路徑後，以專案 .venv 的 Python 3.12.11 完成驗證。未修改專案檔案、啟動訓練或評估官方 test。"
+  "summary": "機械驗收通過，鎖定提交與測試內容一致。實際執行 168 項鎖定測試及 30 項獨立回歸，共 198 項全數通過，耗時 1.18 秒。綜合鎖定測試、補充回歸及實作審查，未發現阻塞性規格矛盾、作弊、異常資料存取或必要副作用缺失。acceptance_modified 與 watch_changed 均為空。首次執行因 PYTHONHOME 指向 Python 3.11 而與現有 Python 3.12.11 虛擬環境衝突，僅於重試程序清除該環境變數後通過，未驗證 Python 3.11 相容性。未修改專案檔案、啟動訓練或評估官方 test。"
 }
