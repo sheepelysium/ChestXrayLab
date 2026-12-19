@@ -2072,8 +2072,27 @@ def _t03_check_head_after_eval_to_train(model, strategy, options):
         model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
     _t03_immediate_contract(saved_state, optimizer, model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options)
+    expected = {id(p): HEAD_LR for _, p in head}
+    initial_adapters = ()
+    if strategy == 'full':
+        expected.update({id(p): BACKBONE_LR for p in initial_original})
+    elif strategy == 'lora':
+        _, initial_adapters = _t03_verify_projection_sites(
+            model, backbone, sites, options.get('rank', 8), options.get('alpha', 16)
+        )
+        expected.update({id(p): HEAD_LR for p in initial_adapters})
+
+    def assert_groups():
+        assert {id(p) for p in model.head.parameters()} == {id(p) for _, p in head}
+        assert all(p.requires_grad is (strategy == 'full') for p in initial_original)
+        _assert_trainable(model, expected)
+        _assert_optimizer(optimizer, expected)
+
+    assert_groups()
     model.eval()
+    assert_groups()
     model.train()
+    assert_groups()
     if strategy == 'lora':
         assert all(not p.requires_grad for p in initial_original)
         _assert_optimizer(optimizer, {id(p): HEAD_LR for p in model.parameters() if p.requires_grad})
@@ -2087,6 +2106,7 @@ def _t03_check_head_after_eval_to_train(model, strategy, options):
         layers, adapters = _t03_verify_projection_sites(
             model, backbone, sites, options.get('rank', 8), options.get('alpha', 16)
         )
+        assert tuple(map(id, adapters)) == tuple(map(id, initial_adapters))
         assert len(layers) == 2 * backbone.config.num_hidden_layers
     pixels = _t03_asymmetric_tensor(torch.empty(2, 3, 28, 28), 42, 1.0)
     model.zero_grad(set_to_none=True)
@@ -2095,6 +2115,7 @@ def _t03_check_head_after_eval_to_train(model, strategy, options):
     assert torch.isfinite(logits).all()
     coefficients = _t03_asymmetric_tensor(logits, 73, 1.0)
     (logits * coefficients).sum().backward()
+    assert_groups()
     if reference is not None:
         reference.train()
         reference.zero_grad(set_to_none=True)
