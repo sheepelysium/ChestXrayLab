@@ -1,0 +1,353 @@
+{
+  "ticket": "T03",
+  "verdict": "fail",
+  "reasons": [
+    "4 個必須先處理的規格問題"
+  ],
+  "tests": [
+    "acceptance/test_t03.py"
+  ],
+  "fingerprint": "5fdf37d1d1c7bb9dcd9eaeebf0926a610bd3a7718b28a37947784c61db379c3a",
+  "verifier": "codex_review",
+  "checked_at": "2026-12-19T13:02:51+00:00",
+  "summary": "四條驗收標準的主要行為與目標一致，盲寫例子的兩個疑問也已有明確答案。但測試仍會漏掉失敗前暫時改寫模型容器，以及錯誤限制合法 rank 的實作。依使用者追加裁決，應以禁止任何模型寫入及接受所有合法正整數為準，建議補強後再鎖定。",
+  "issues": [
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T03.md:8-10,15-16；acceptance/test_t03.py:1614-1616,2200-2256,2779-2920；acceptance/test_t03.py::test_c3_missing_projection_no_transient_registry_writes[existing-2]；acceptance/test_t03.py::test_c4_invalid_options_no_transient_registry_writes[full-existing]",
+      "detail": "禁止先寫再還原的監控仍有缺口。_t03_watch_registry_writes 僅包裝模組、參數、buffer 與 hook 的字典，_t03_no_writes 僅遞迴包裝指定的 t03_extra，沒有監控模組的 _non_persistent_buffers_set。若 configure_strategy 在拒絕前對該集合新增一個原本不存在的名稱，接著移除再拋 ValueError，既不會觸發屬性賦值監控，也不會留下快照或序列化差異。缺投影與非法參數兩條拒絕路徑均可漏掉這種明確禁止的寫入。",
+      "suggestion": "在 acceptance/test_t03.py:2200-2238、2779-2920 增加對模型既有可變集合的寫入監控，至少涵蓋 _non_persistent_buffers_set 的 add、discard、remove、clear、update 與原地集合運算。讓缺投影及非法參數案例共用這項監控，保留現有全部斷言。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T03.md:6,16；acceptance/test_t03.py:193-205,457-464,1498-1520,1766-1777；acceptance/test_t03.py::test_c3_lora_targets_configuration_optimizer_and_gradients[rank-4-alpha-12-0.001-0.0001]；acceptance/test_t03.py::test_c3_lora_original_attention_projection_identity[train-1]",
+      "detail": "全部合法 rank 案例只涵蓋 1、2、4、8，全部都是 2 的冪次，且沒有超過預設值 8。若正式介面錯誤地限定 rank 必須是 2 的冪次，或限定 rank 不得超過 8，現有合法與非法案例都會通過。這會拒絕符合正整數規則的 rank=3 或盲寫例子中的 rank=16。",
+      "suggestion": "在 acceptance/test_t03.py:196-203、457-464 的合法參數表加入 rank=3、alpha=5，以及 rank=16、alpha=32，讓三種策略都驗證接受這些合法設定，LoRA 另核對實際矩陣形狀、縮放與梯度。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T03.md:6,16；acceptance/test_t03.py:193-205,457-464,1498-1520,1766-1777；acceptance/test_t03.py::test_c3_lora_targets_configuration_optimizer_and_gradients[default-rank-alpha-1-0.001-0.0001]；acceptance/test_t03.py::test_c3_lora_original_attention_projection_identity[eval-1]",
+      "detail": "合法 alpha 僅涵蓋 1、4、12、16。除了最小值 1，其餘皆為 4 的倍數，且沒有超過預設值 16。若實作錯誤地只接受 alpha=1 或 4 的倍數，或拒絕 alpha>16，現有測試仍會通過，卻會拒絕盲寫例子的 rank=2、alpha=2，以及 rank=16、alpha=32。",
+      "suggestion": "在 acceptance/test_t03.py:196-203、457-464 增加 rank=2、alpha=2，rank=3、alpha=5，以及 rank=16、alpha=32 的合法組合，沿用逐策略參數化與 LoRA 實際縮放驗證。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T03.md:6,8,16；acceptance/test_t03.py:734-747,1159-1177,1883-1891,2274-2285；acceptance/test_t03.py::test_c4_unknown_names_complete_archive[existing]；acceptance/test_t03.py::test_c4_invalid_options_no_transient_registry_writes[unknown-existing]",
+      "detail": "未知策略案例沒有包含盲寫例子中的 'freeze' 與 'adapter'。若實作將這兩個常見名稱當成 linear_probe 與 lora 的別名，仍可通過現有未知策略、大小寫及空白案例，違反策略名稱須完全相符的規則。",
+      "suggestion": "在 acceptance/test_t03.py:1886、2275 的未知策略參數表加入 'freeze'、'adapter'，同步檢查 ValueError、模型完整快照及拒絕前零寫入。",
+      "evidence": ""
+    }
+  ],
+  "downgraded": 0,
+  "examples": [
+    {
+      "criterion": "1. linear_probe 回傳當下保留模型與分類頭傳入的 train／eval 模式，骨幹立即設為 eval。在 model.train() 後骨幹仍為 eval、頭為 train，只有頭參數可訓練且在 optimizer 中，學習率為 head_lr。",
+      "input": "新建一層模型，初始為 train，strategy='linear_probe'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+      "expected": "立即凍結骨幹並設為 eval，模型與分類頭維持 train。AdamW 的 weight_decay=0，僅包含全部分類頭參數各一次，lr=0.001。再次呼叫 model.train() 後骨幹仍為 eval，反向傳播只有分類頭取得梯度。",
+      "test": "acceptance/test_t03.py::test_c1_linear_probe_freezes_backbone_and_updates_only_head[0.001-0.0001]"
+    },
+    {
+      "criterion": "1. linear_probe 回傳當下保留模型與分類頭傳入的 train／eval 模式，骨幹立即設為 eval。在 model.train() 後骨幹仍為 eval、頭為 train，只有頭參數可訓練且在 optimizer 中，學習率為 head_lr。",
+      "input": "模型為 eval，分類頭獨立設為 train，strategy='linear_probe'，head_lr=0.001，backbone_lr=0.0001。",
+      "expected": "回傳當下模型仍為 eval，分類頭仍為 train，骨幹為 eval。呼叫 model.train() 後模型及分類頭為 train，骨幹仍為 eval，optimizer 仍只包含分類頭。",
+      "test": "acceptance/test_t03.py::test_c1_linear_probe_preserves_independent_head_mode[eval-model-train-head]"
+    },
+    {
+      "criterion": "2. full 保留原 train／eval 模式，所有參數可訓練，optimizer 逐一涵蓋且不重複。以 0.001 與 0.0001 驗證頭與骨幹各自的 lr，AdamW weight_decay 為 0。",
+      "input": "新建一層 train 模型，strategy='full'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+      "expected": "模型維持 train，全部參數可訓練。AdamW 完整涵蓋全部參數各一次，分類頭 lr=0.001，骨幹 lr=0.0001，各組 weight_decay=0。反向梯度符合設定前的獨立參考模型。",
+      "test": "acceptance/test_t03.py::test_c2_full_trains_every_parameter_with_distinct_learning_rates[0.001-0.0001]"
+    },
+    {
+      "criterion": "2. full 保留原 train／eval 模式，所有參數可訓練，optimizer 逐一涵蓋且不重複。以 0.001 與 0.0001 驗證頭與骨幹各自的 lr，AdamW weight_decay 為 0。",
+      "input": "新建一層 eval 模型，strategy='full'，head_lr=0.001，backbone_lr=0.00000001，rank=2，alpha=4。",
+      "expected": "模型及所有子模組維持 eval，全部原始參數可訓練，AdamW 各包含一次，分類頭及骨幹 lr 分別為 0.001 與 0.00000001，weight_decay=0。",
+      "test": "acceptance/test_t03.py::test_c2_full_open_interval_preserves_parameter_groups[eval-small-custom]"
+    },
+    {
+      "criterion": "3. lora 保留原 train／eval 模式，在任一層缺 q_proj 或 v_proj 時於任何掛載前拋 ValueError，模型維持原狀。lora 在一層 DINOv2 只於 q_proj 與 v_proj 建立 PEFT adapter。傳 rank=2、alpha=4 時實際設定相符，僅 A/B 與分類頭可訓練且各入 optimizer 一次，使用 head_lr。合成輸入反向後分類頭與 adapter 參數能收到梯度，原始骨幹無梯度。",
+      "input": "新建一層 train 模型，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=2，alpha=4，輸入形狀為 (2,3,28,28) 的合成影像。",
+      "expected": "維持 train，原始 q_proj、v_proj 各掛載一個 PEFT adapter，rank=2、alpha=4、縮放倍率為 2。僅四個 A/B 權重與分類頭可訓練，AdamW 各包含一次，lr=0.001，weight_decay=0。反向後分類頭與 A/B 均取得梯度，每對 A/B 至少一方有非零梯度，原始骨幹無梯度。",
+      "test": "acceptance/test_t03.py::test_c3_lora_targets_configuration_optimizer_and_gradients[rank-2-alpha-4-0.001-0.0001]"
+    },
+    {
+      "criterion": "3. lora 保留原 train／eval 模式，在任一層缺 q_proj 或 v_proj 時於任何掛載前拋 ValueError，模型維持原狀。lora 在一層 DINOv2 只於 q_proj 與 v_proj 建立 PEFT adapter。傳 rank=2、alpha=4 時實際設定相符，僅 A/B 與分類頭可訓練且各入 optimizer 一次，使用 head_lr。合成輸入反向後分類頭與 adapter 參數能收到梯度，原始骨幹無梯度。",
+      "input": "新建一層 train 模型，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+      "expected": "兩個目標投影均使用預設 rank=8、alpha=16，縮放倍率為 2。原始骨幹凍結，僅 A/B 與分類頭以 head_lr 更新，反向梯度路徑有效。",
+      "test": "acceptance/test_t03.py::test_c3_lora_targets_configuration_optimizer_and_gradients[defaults-0.001-0.0001]"
+    },
+    {
+      "criterion": "3. lora 保留原 train／eval 模式，在任一層缺 q_proj 或 v_proj 時於任何掛載前拋 ValueError，模型維持原狀。lora 在一層 DINOv2 只於 q_proj 與 v_proj 建立 PEFT adapter。傳 rank=2、alpha=4 時實際設定相符，僅 A/B 與分類頭可訓練且各入 optimizer 一次，使用 head_lr。合成輸入反向後分類頭與 adapter 參數能收到梯度，原始骨幹無梯度。",
+      "input": "新建兩層模型，第二層缺少 v_proj，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha，模型已有 hook 與額外屬性。",
+      "expected": "任何掛載或模型寫入前拋 ValueError，第一層也不得掛載。保留全部原始權重、模式、設定、hook、方法及其他模型狀態。",
+      "test": "acceptance/test_t03.py::test_c3_missing_targets_complete_archive[existing-2]"
+    },
+    {
+      "criterion": "4. 策略名稱須完全相符。所有策略都要求 0 < backbone_lr < head_lr，rank 和 alpha 皆為正整數。違反任一條件時拋 ValueError，禁止任何模型寫入，含同值寫入。未知策略、backbone_lr 為 0、等於或大於 head_lr、rank 或 alpha 為 0 都在改動模型前拋 ValueError。",
+      "input": "strategy='full'，head_lr=0.001，backbone_lr=0.001，rank=2，alpha=4。",
+      "expected": "因兩個學習率相等，在任何模型寫入前拋 ValueError，模型完全不變。",
+      "test": "acceptance/test_t03.py::test_c4_invalid_arguments_leave_model_unchanged[full-equal-learning-rates]"
+    },
+    {
+      "criterion": "4. 策略名稱須完全相符。所有策略都要求 0 < backbone_lr < head_lr，rank 和 alpha 皆為正整數。違反任一條件時拋 ValueError，禁止任何模型寫入，含同值寫入。未知策略、backbone_lr 為 0、等於或大於 head_lr、rank 或 alpha 為 0 都在改動模型前拋 ValueError。",
+      "input": "strategy='linear_probe'，head_lr=0.001，backbone_lr=0.0001，rank=0，alpha=4。",
+      "expected": "即使 linear_probe 不使用 LoRA，也須在任何模型寫入前拋 ValueError，保留所有原始狀態。",
+      "test": "acceptance/test_t03.py::test_c4_invalid_arguments_leave_model_unchanged[linear_probe-zero-rank]"
+    },
+    {
+      "criterion": "4. 策略名稱須完全相符。所有策略都要求 0 < backbone_lr < head_lr，rank 和 alpha 皆為正整數。違反任一條件時拋 ValueError，禁止任何模型寫入，含同值寫入。未知策略、backbone_lr 為 0、等於或大於 head_lr、rank 或 alpha 為 0 都在改動模型前拋 ValueError。",
+      "input": "分別傳入 'FULL'、'LoRA'、' linear_probe '，head_lr=0.001，backbone_lr=0.0001，其餘參數使用預設值。",
+      "expected": "三種名稱均視為未知策略，禁止自動轉換大小寫或移除空白，均在模型寫入前拋 ValueError。",
+      "test": "acceptance/test_t03.py::test_c4_unknown_names_complete_archive[empty]"
+    }
+  ],
+  "blind": {
+    "examples": [
+      {
+        "situation": "linear_probe 使用預設參數，模型原為 train 模式",
+        "input": "新建的一層 DINOv2 ChestXrayClassifier，model.train()，strategy='linear_probe'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+        "expected": "原地設定模型。回傳當下骨幹所有參數均凍結，骨幹為 eval 模式，分類頭所有參數可訓練。回傳 torch.optim.AdamW，weight_decay=0，僅包含分類頭所有參數各一次，學習率為 0.001。",
+        "basis": "「前者凍結骨幹並維持 eval，只更新分類頭。」「全部策略的 optimizer 僅包含所有可訓練參數且不重複。」「立即驗證回傳當下的可訓練參數與 optimizer」。"
+      },
+      {
+        "situation": "linear_probe 在重新切換訓練模式後仍維持骨幹 eval",
+        "input": "新建的一層模型，model.eval()，strategy='linear_probe'，head_lr=0.002，backbone_lr=0.0002，rank=4，alpha=8。設定完成後呼叫 model.train()。",
+        "expected": "設定完成時骨幹凍結且為 eval，回傳的 AdamW 僅包含分類頭所有參數各一次，學習率為 0.002，weight_decay=0。呼叫 model.train() 後骨幹仍為 eval，骨幹參數仍不可訓練。",
+        "basis": "「前者凍結骨幹並維持 eval，只更新分類頭。」「涵蓋預設與非預設的合法、非法參數組合」。"
+      },
+      {
+        "situation": "full 使用預設參數，保留 train 模式",
+        "input": "新建的一層模型，model.train()，strategy='full'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+        "expected": "原地設定後模型仍為 train 模式。回傳當下所有模型參數均可訓練。回傳 AdamW，weight_decay=0，骨幹所有參數的學習率為 0.0001，分類頭所有參數的學習率為 0.001，每個參數恰好出現一次。",
+        "basis": "「full 全參數可訓練，骨幹用 backbone_lr，頭用 head_lr。」「full 和 lora 保留傳入模型的 train 或 eval 模式。」"
+      },
+      {
+        "situation": "full 使用非預設參數，保留 eval 模式",
+        "input": "新建的一層模型，model.eval()，strategy='full'，head_lr=0.003，backbone_lr=0.0005，rank=16，alpha=32。",
+        "expected": "模型仍為 eval 模式，所有參數均可訓練。回傳 AdamW，weight_decay=0，完整且不重複地包含骨幹與分類頭參數，學習率分別為 0.0005 與 0.003。",
+        "basis": "「full 全參數可訓練，骨幹用 backbone_lr，頭用 head_lr。」「full 和 lora 保留傳入模型的 train 或 eval 模式。」"
+      },
+      {
+        "situation": "lora 使用預設 rank 與 alpha，保留 train 模式",
+        "input": "新建的一層模型，該層注意力具備 q_proj、v_proj，model.train()，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+        "expected": "原地以 PEFT 在 q_proj、v_proj 各掛載 rank=8、alpha=16 的 LoRA。模型仍為 train 模式，原始骨幹參數全部凍結，只有兩個投影的低秩 A/B 與分類頭參數可訓練。回傳 AdamW，weight_decay=0，完整且不重複地包含上述可訓練參數，學習率均為 0.001。",
+        "basis": "「rank=8, alpha=16」「lora 用 PEFT 掛載每層注意力的 q_proj、v_proj，原始骨幹凍結，只讓低秩 A/B 與分類頭以 head_lr 更新，保持梯度路徑。」「full 和 lora 保留傳入模型的 train 或 eval 模式。」"
+      },
+      {
+        "situation": "lora 使用非預設 rank 與 alpha，保留 eval 模式",
+        "input": "新建的一層模型，該層具備 q_proj、v_proj，model.eval()，strategy='lora'，head_lr=0.002，backbone_lr=0.0002，rank=4，alpha=12。",
+        "expected": "模型仍為 eval 模式。q_proj、v_proj 均掛載 rank=4、alpha=12 的 PEFT LoRA。原始骨幹凍結，低秩 A/B 與分類頭可訓練。回傳 AdamW，weight_decay=0，僅包含全部低秩 A/B 與分類頭參數各一次，學習率均為 0.002。",
+        "basis": "「lora 用 PEFT 掛載每層注意力的 q_proj、v_proj」「涵蓋預設與非預設的合法、非法參數組合」「full 和 lora 保留傳入模型的 train 或 eval 模式。」"
+      },
+      {
+        "situation": "linear_probe 合成前向與反向",
+        "input": "使用本機 Dinov2Config(image_size=32, patch_size=16, hidden_size=32, num_hidden_layers=1, num_attention_heads=4) 與 Dinov2Model 新建分類模型。strategy='linear_probe'，head_lr=0.001，backbone_lr=0.0001。輸入形狀為 (2,3,32,32) 的隨機張量，對分類 logits 的總和執行反向傳播。",
+        "expected": "前向與反向可完成，分類頭參數取得梯度，凍結的骨幹參數沒有梯度。過程不下載權重，也不執行 optimizer.step()。",
+        "basis": "「前者凍結骨幹並維持 eval，只更新分類頭。」「無權重下載或訓練，只做合成前向與反向」。"
+      },
+      {
+        "situation": "full 合成前向與反向",
+        "input": "使用本機 Dinov2Config(image_size=32, patch_size=16, hidden_size=32, num_hidden_layers=1, num_attention_heads=4) 與 Dinov2Model 新建分類模型。strategy='full'，head_lr=0.001，backbone_lr=0.0001。輸入形狀為 (2,3,32,32) 的隨機張量，對分類 logits 的總和執行反向傳播。",
+        "expected": "前向與反向可完成，梯度能傳至骨幹及分類頭。回傳的 optimizer 包含所有模型參數各一次。過程不下載權重，也不執行 optimizer.step()。",
+        "basis": "「full 全參數可訓練」「全部策略的 optimizer 僅包含所有可訓練參數且不重複。」「只做合成前向與反向」。"
+      },
+      {
+        "situation": "lora 合成前向與反向，確認梯度路徑",
+        "input": "使用本機 Dinov2Config(image_size=32, patch_size=16, hidden_size=32, num_hidden_layers=1, num_attention_heads=4) 與 Dinov2Model 新建具備 q_proj、v_proj 的分類模型。strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=4，alpha=8。輸入形狀為 (2,3,32,32) 且 requires_grad=False 的隨機張量，對分類 logits 的總和執行反向傳播。",
+        "expected": "前向與反向可完成，q_proj、v_proj 的低秩 A/B 及分類頭參數均能取得非 None 的梯度，原始骨幹參數沒有梯度。不要求每個梯度數值均非零，不下載權重或執行 optimizer.step()。",
+        "basis": "「原始骨幹凍結，只讓低秩 A/B 與分類頭以 head_lr 更新，保持梯度路徑。」「只做合成前向與反向」。"
+      },
+      {
+        "situation": "backbone_lr 低於零",
+        "input": "分別使用三個新建模型，strategy 依序為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=-0.0001，省略 rank、alpha。",
+        "expected": "三次呼叫均在任何寫入前拋 ValueError。各模型的參數、requires_grad、模式、模組結構、屬性、hook 與方法完全不變，沒有同值寫入、先改後還原或 LoRA 掛載。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError，連將屬性設回相同值也禁止」。"
+      },
+      {
+        "situation": "backbone_lr 剛好等於零",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0，rank=4，alpha=8。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook、方法及模式，禁止同值寫入與先改後還原。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "backbone_lr 略高於零",
+        "input": "新建模型，strategy='full'，head_lr=0.001，backbone_lr=0.00000001，rank=8，alpha=16。",
+        "expected": "成功回傳 AdamW，weight_decay=0，所有參數可訓練且各出現一次，骨幹學習率為 0.00000001，分類頭學習率為 0.001。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「full 全參數可訓練，骨幹用 backbone_lr，頭用 head_lr。」"
+      },
+      {
+        "situation": "backbone_lr 略低於 head_lr",
+        "input": "新建模型，strategy='full'，head_lr=0.001，backbone_lr=0.000999，rank=8，alpha=16。",
+        "expected": "成功回傳 AdamW，weight_decay=0，所有參數可訓練且各出現一次，骨幹學習率為 0.000999，分類頭學習率為 0.001。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「骨幹用 backbone_lr，頭用 head_lr」。"
+      },
+      {
+        "situation": "backbone_lr 剛好等於 head_lr",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.001，省略 rank、alpha。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook、方法及模式，禁止同值寫入與先改後還原。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "backbone_lr 略高於 head_lr",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.001001，rank=4，alpha=12。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook、方法及模式，禁止同值寫入與先改後還原。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "head_lr 為負數",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=-0.001，backbone_lr=0.0001，省略 rank、alpha。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook 與方法，沒有同值寫入或先改後還原。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "head_lr 剛好等於零",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0，backbone_lr=0.0001，rank=8，alpha=16。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook 與方法，沒有同值寫入或先改後還原。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "head_lr 略高於零，且 backbone_lr 更小",
+        "input": "新建模型，strategy='full'，head_lr=0.00000002，backbone_lr=0.00000001，省略 rank、alpha。",
+        "expected": "成功回傳 AdamW，weight_decay=0，所有參數可訓練且各出現一次，骨幹學習率為 0.00000001，分類頭學習率為 0.00000002。",
+        "basis": "「限定 0 < backbone_lr < head_lr」「full 全參數可訓練，骨幹用 backbone_lr，頭用 head_lr。」"
+      },
+      {
+        "situation": "rank 為負整數",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.0001，rank=-1，alpha=16。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，即使策略未使用 LoRA 也必須拒絕。模型完全不變，包含 hook 與方法，禁止同值寫入及先改後還原。",
+        "basis": "「rank 與 alpha 是正整數。」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "rank 剛好等於零",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.0001，rank=0，省略 alpha。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook、方法及模組結構，禁止同值寫入及先改後還原。",
+        "basis": "「rank 與 alpha 是正整數。」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "rank 為最小合法正整數",
+        "input": "新建且投影完整的一層模型，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=1，省略 alpha。",
+        "expected": "成功在 q_proj、v_proj 掛載 rank=1、alpha=16 的 LoRA。原始骨幹凍結，回傳 AdamW，weight_decay=0，僅包含低秩 A/B 與分類頭全部參數各一次，學習率均為 0.001。",
+        "basis": "「rank=8, alpha=16」「rank 與 alpha 是正整數。」「只讓低秩 A/B 與分類頭以 head_lr 更新」。"
+      },
+      {
+        "situation": "rank 大於最小合法正整數",
+        "input": "新建且投影完整的一層模型，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=2，alpha=16。",
+        "expected": "成功在 q_proj、v_proj 掛載 rank=2、alpha=16 的 LoRA。原始骨幹凍結，回傳 AdamW，weight_decay=0，僅包含低秩 A/B 與分類頭全部參數各一次，學習率均為 0.001。",
+        "basis": "「rank 與 alpha 是正整數。」「lora 用 PEFT 掛載每層注意力的 q_proj、v_proj」。"
+      },
+      {
+        "situation": "rank 為正數但不是整數",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.0001，rank=1.5，alpha=16。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook 與方法，禁止同值寫入及先改後還原。",
+        "basis": "「rank 與 alpha 是正整數。」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "alpha 為負整數",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.0001，rank=8，alpha=-1。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook 與方法，禁止同值寫入及先改後還原。",
+        "basis": "「rank 與 alpha 是正整數。」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "alpha 剛好等於零",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.0001，省略 rank，alpha=0。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook、方法及模組結構，禁止同值寫入及先改後還原。",
+        "basis": "「rank 與 alpha 是正整數。」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "alpha 為最小合法正整數，且小於 rank",
+        "input": "新建且投影完整的一層模型，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，省略 rank，alpha=1。",
+        "expected": "成功在 q_proj、v_proj 掛載 rank=8、alpha=1 的 LoRA。原始骨幹凍結，回傳 AdamW，weight_decay=0，僅包含低秩 A/B 與分類頭全部參數各一次，學習率均為 0.001。",
+        "basis": "「rank=8, alpha=16」「rank 與 alpha 是正整數。」「只讓低秩 A/B 與分類頭以 head_lr 更新」。"
+      },
+      {
+        "situation": "alpha 大於最小合法正整數，且等於 rank",
+        "input": "新建且投影完整的一層模型，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=2，alpha=2。",
+        "expected": "成功在 q_proj、v_proj 掛載 rank=2、alpha=2 的 LoRA。原始骨幹凍結，回傳 AdamW，weight_decay=0，僅包含低秩 A/B 與分類頭全部參數各一次，學習率均為 0.001。",
+        "basis": "「rank 與 alpha 是正整數。」「lora 用 PEFT 掛載每層注意力的 q_proj、v_proj」。"
+      },
+      {
+        "situation": "alpha 為正數但不是整數",
+        "input": "分別使用新建模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.0001，rank=8，alpha=2.5。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完全不變，包含 hook 與方法，禁止同值寫入及先改後還原。",
+        "basis": "「rank 與 alpha 是正整數。」「所有策略須先驗證參數」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "rank 與 alpha 同時取最小合法值",
+        "input": "新建且投影完整的一層模型，model.eval()，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=1，alpha=1。",
+        "expected": "成功掛載 rank=1、alpha=1 的 LoRA，模型保留 eval 模式。回傳當下只有低秩 A/B 與分類頭可訓練，AdamW 完整且不重複地包含這些參數，學習率均為 0.001，weight_decay=0。",
+        "basis": "「rank 與 alpha 是正整數。」「涵蓋預設與非預設的合法、非法參數組合」「full 和 lora 保留傳入模型的 train 或 eval 模式。」"
+      },
+      {
+        "situation": "多個參數同時非法",
+        "input": "分別使用新建且處於 eval 模式的模型，strategy 為 'linear_probe'、'full'、'lora'，head_lr=0.001，backbone_lr=0.002，rank=0，alpha=-1。",
+        "expected": "三種策略均在任何寫入前拋 ValueError，模型完整保留原有 eval 模式、參數、requires_grad、模組、hook 與方法，沒有同值寫入或先改後還原。",
+        "basis": "「涵蓋預設與非預設的合法、非法參數組合」「任何參數非法或缺投影時須在寫入前拋 ValueError，連將屬性設回相同值也禁止，不能先改動再還原。」"
+      },
+      {
+        "situation": "未知策略，其他參數均合法",
+        "input": "分別使用新建模型，strategy 依序為 'freeze'、'adapter'、'unknown'、''，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+        "expected": "四次呼叫均在任何寫入前拋 ValueError，不回傳 optimizer。模型完全不變，包含 hook、方法、模式與參數狀態，禁止同值寫入及先改後還原。",
+        "basis": "「策略為 linear_probe、full、lora。」「其他未知策略與失敗時模型完全不變（含 hook、方法）。」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "未知策略同時搭配非法參數",
+        "input": "新建模型，model.train()，strategy='partial'，head_lr=0.001，backbone_lr=0，rank=-2，alpha=0。",
+        "expected": "在任何寫入前拋 ValueError。模型仍為原始 train 模式，所有參數、模組、hook 與方法完全不變，沒有同值寫入或先改後還原。",
+        "basis": "「其他未知策略與失敗時模型完全不變（含 hook、方法）。」「任何參數非法或缺投影時須在寫入前拋 ValueError」。"
+      },
+      {
+        "situation": "LoRA 唯一一層缺少 q_proj",
+        "input": "新建的一層模型，呼叫前該層注意力只有 v_proj，缺少 q_proj。model.train()，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+        "expected": "在任何掛載或寫入前拋 ValueError，v_proj 不得掛載 LoRA。模型保留呼叫前的投影結構、參數、requires_grad、train 模式、hook 與方法，沒有同值寫入或先改後還原。",
+        "basis": "「LoRA 若任一層缺少 q_proj 或 v_proj，須在任何掛載或模型變動前拋 ValueError。」「LoRA 須先驗證每層投影。」"
+      },
+      {
+        "situation": "LoRA 唯一一層缺少 v_proj",
+        "input": "新建的一層模型，呼叫前該層注意力具有 q_proj，缺少 v_proj。model.eval()，strategy='lora'，head_lr=0.002，backbone_lr=0.0002，rank=4，alpha=8。",
+        "expected": "在任何掛載或寫入前拋 ValueError，q_proj 不得掛載 LoRA。模型保留呼叫前的投影結構、參數、requires_grad、eval 模式、hook 與方法，沒有同值寫入或先改後還原。",
+        "basis": "「LoRA 若任一層缺少 q_proj 或 v_proj，須在任何掛載或模型變動前拋 ValueError。」「連將屬性設回相同值也禁止」。"
+      },
+      {
+        "situation": "LoRA 唯一一層同時缺少兩個投影",
+        "input": "新建的一層模型，呼叫前該層注意力缺少 q_proj 與 v_proj。strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=8，alpha=16。",
+        "expected": "在任何掛載或寫入前拋 ValueError，模型完全不變，不新增投影、LoRA 模組或 hook，不替換方法，也不執行同值寫入或先改後還原。",
+        "basis": "「LoRA 若任一層缺少 q_proj 或 v_proj，須在任何掛載或模型變動前拋 ValueError。」「失敗時模型完全不變（含 hook、方法）。」"
+      },
+      {
+        "situation": "LoRA 第一層投影完整，第二層缺少 q_proj",
+        "input": "新建的兩層小型模型，第 1 層具有 q_proj、v_proj，第 2 層具有 v_proj 但缺少 q_proj。strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=4，alpha=8。",
+        "expected": "在任何掛載或寫入前拋 ValueError。第 1 層即使投影完整也不得掛載 LoRA，兩層與整個模型均維持呼叫前狀態，包含 hook 與方法，禁止同值寫入及先改後還原。",
+        "basis": "「LoRA 若任一層缺少 q_proj 或 v_proj，須在任何掛載或模型變動前拋 ValueError。」「LoRA 須先驗證每層投影。」"
+      },
+      {
+        "situation": "LoRA 第一層投影完整，第二層缺少 v_proj",
+        "input": "新建的兩層小型模型，第 1 層具有 q_proj、v_proj，第 2 層具有 q_proj 但缺少 v_proj。strategy='lora'，head_lr=0.001，backbone_lr=0.0001，省略 rank、alpha。",
+        "expected": "在任何掛載或寫入前拋 ValueError。第 1 層及第 2 層均不得掛載任何 LoRA，整個模型完全不變，包含 hook 與方法，禁止同值寫入及先改後還原。",
+        "basis": "「LoRA 若任一層缺少 q_proj 或 v_proj，須在任何掛載或模型變動前拋 ValueError。」「LoRA 須先驗證每層投影。」"
+      },
+      {
+        "situation": "LoRA 多層投影均完整",
+        "input": "新建的兩層小型模型，兩層注意力均具有 q_proj、v_proj。model.train()，strategy='lora'，head_lr=0.001，backbone_lr=0.0001，rank=4，alpha=8。",
+        "expected": "兩層共四個目標投影全部掛載 PEFT LoRA，各具有 rank=4、alpha=8 的低秩 A/B。原始骨幹全部凍結，模型保留 train 模式。回傳 AdamW，weight_decay=0，完整且不重複地包含四個投影的低秩 A/B 及分類頭參數，學習率均為 0.001。",
+        "basis": "「lora 用 PEFT 掛載每層注意力的 q_proj、v_proj」「全部策略的 optimizer 僅包含所有可訓練參數且不重複。」"
+      },
+      {
+        "situation": "LoRA 同時缺少投影且參數非法",
+        "input": "新建的一層模型，該層缺少 v_proj。model.eval()，strategy='lora'，head_lr=0.001，backbone_lr=0.001，rank=0，alpha=16。",
+        "expected": "在任何掛載或寫入前拋 ValueError。模型完全維持呼叫前狀態，包含 eval 模式、參數、投影結構、hook 與方法，沒有同值寫入或先改後還原。",
+        "basis": "「所有策略須先驗證參數，LoRA 須先驗證每層投影。任何參數非法或缺投影時須在寫入前拋 ValueError，連將屬性設回相同值也禁止，不能先改動再還原。」"
+      }
+    ],
+    "open_questions": [
+      "linear_probe 收到原本處於 eval 模式的模型時，設定完成後整體模型與分類頭應保留 eval，還是切換為 train？文字只明確要求骨幹維持 eval。",
+      "策略名稱是否必須完全匹配？例如 'FULL'、'LoRA'、' linear_probe ' 應視為未知策略，還是允許大小寫或前後空白正規化？"
+    ]
+  }
+}

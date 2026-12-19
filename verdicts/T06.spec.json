@@ -1,0 +1,356 @@
+{
+  "ticket": "T06",
+  "verdict": "fail",
+  "reasons": [
+    "3 個必須先處理的規格問題"
+  ],
+  "tests": [
+    "acceptance/test_t06.py"
+  ],
+  "fingerprint": "a72502ab2abb663e89205a669b06219902218636925a9d560312ad888bdcaea1",
+  "verifier": "codex_review",
+  "checked_at": "2026-12-19T12:57:32+00:00",
+  "summary": "五條驗收標準的核心統計數字與背景目標一致，盲寫例子也沒有發現明確的預期結果衝突。但鎖定前仍有測試缺口，其中最重要的是查詢拍攝方式的大小寫驗證，以及零列訓練矩陣的錯誤訊息。依原意應嚴格限定 PA、AP，並一致辨識空訓練集。",
+  "issues": [
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T06.md:6、15；acceptance/test_t06.py:276-280、1265-1273；acceptance/test_t06.py::test_c3_unknown_requested_view",
+      "detail": "未知查詢只測試 LAT。小寫 pa 僅出現在空查詢的訓練資料驗證案例。若正式介面對查詢值自動轉大寫，但對訓練資料維持嚴格驗證，現有測試仍會通過，卻會錯誤接受盲寫例子中的 ['pa']。",
+      "suggestion": "在 acceptance/test_t06.py:276-280 將未知查詢參數化，加入 ['pa']、['ap']、['PA','pa']，使用同時具備 PA、AP 的合法訓練集，逐案斷言 ValueError。",
+      "evidence": "只允許 PA、AP。"
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T06.md:15；acceptance/test_t06.py:1222-1245、1324-1328；acceptance/test_t06.py::test_c5_empty_view_query_rejects_empty_training_matrix[zero-rows-zero-columns]、acceptance/test_t06.py::test_c3_zero_rows_rejected_before_query_lookup[views0]",
+      "detail": "標準 3 要求訓練拍攝方式與二維標籤皆零列時，錯誤訊息包含 empty train_targets。現有訊息斷言只使用 shape=(0,2)，而 (0,0) 案例只要求 ValueError。若實作優先檢查零欄，對 (0,0) 回報其他訊息，所有現有斷言仍能通過。",
+      "suggestion": "在 acceptance/test_t06.py:1324-1328 增加 columns=[0,1,2,14] 參數，與既有四組查詢交叉驗證，所有零列二維矩陣皆須符合 match='empty train_targets'。",
+      "evidence": ""
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T06.md:6、8、13；acceptance/test_t06.py:1351-1398；acceptance/test_t06.py::test_c1_patient_ids_remain_distinct_by_exact_string[1-tube-no_tube]、acceptance/test_t06.py::test_c1_shared_exact_ids_counted_separately_per_group",
+      "detail": "字串原值測試使用 A、a 及帶空白的 A，沒有涵蓋純數字字串。若實作只對純數字識別碼移除前導零，將 '01' 與 '1' 合併，現有案例仍會通過，卻會改變盲寫例子中的病人數與共同重抽結果。",
+      "suggestion": "在 acceptance/test_t06.py:1351-1374 增加 patient_ids=['A','a','01','1','A'] 的參數案例，斷言 patients=4、傳入 T05 的識別碼保留原值，前兩輪索引分別為 [0,4,3,2,1]、[1,3,0,4,2]。",
+      "evidence": "所有列（含未標註列）先驗證分數及病人識別碼，再依 T05 的字串原值分群。"
+    },
+    {
+      "type": "ambiguous",
+      "severity": "question",
+      "where": "tickets/T06.md:6、10、13；tickets/T05.md:6、23；acceptance/test_t06.py:1351-1398",
+      "detail": "盲寫提出空字串與全空白病人識別碼的有效性問題。T05 規定非空的一維字串序列，T06 規定保留前後空白，但皆未明確說明單一識別碼是否腔許為空或全空白。這會影響病人分群、病人數與重抽結果。",
+      "suggestion": "請在 tickets/T06.md:10、13 明定 patient_ids=['','   '] 應拒絕或視為兩位不同病人，並於 acceptance/test_t06.py:1351 附近加入對應案例，同時保留目前對一般字串前後空白的驗證。",
+      "evidence": ""
+    }
+  ],
+  "downgraded": 0,
+  "examples": [
+    {
+      "criterion": "1. 不同病人數與共同重抽一律採 T05 的字串原值，區分大小寫，保留前後空白。scores=[0.8,0.5,0.3,0.4,0.9]，drains=[1,1,0,0,None]，patient_ids=['a','b','a','b','c']，threshold=0.5，兩組各 2 張 2 人，TP、FN 分別為 (2,0)、(0,2)，recall 為 1、0，差值 1，組內區間各為 [1,1]、[0,0]。draws=5 時 valid=5，區間 [1,1]。未標 1 張不入兩組。兩組 AUROC 都是 None 且有無陰性說明。",
+      "input": "tube_recall([0.8,0.5,0.3,0.4,0.9], [1,1,0,0,None], ['a','b','a','b','c'], threshold=0.5, draws=5)",
+      "expected": "tube 為 2 張、2 人、TP=2、FN=0、recall=1、recall_interval=[1,1]。no_tube 為 2 張、2 人、TP=0、FN=2、recall=0、recall_interval=[0,0]。difference=1、interval=[1,1]、三個 valid 均為 5、unannotated=1。兩組 auroc=None，auroc_reason 包含「無陰性」。",
+      "test": "acceptance/test_t06.py::test_c1_tube_recall_at_threshold_and_unannotated"
+    },
+    {
+      "criterion": "2. 只有一例陽性有管時無管組影像數 0、recall 與差值皆 None、valid=0，interval=[None,None]。無效標記、分數非有限或超出範圍、長度不合、閾值越界拋 ValueError。",
+      "input": "tube_recall([0.8], [1], ['a'], threshold=0.5)",
+      "expected": "tube 的 images=1、patients=1、tp=1、fn=0、recall=1、recall_interval=[1,1]、valid=2000。no_tube 的 images、patients、tp、fn、valid 均為 0，recall=None、recall_interval=[None,None]。difference=None、外層 valid=0、interval=[None,None]。",
+      "test": "acceptance/test_t06.py::test_c2_single_tube_positive_with_empty_no_tube_group"
+    },
+    {
+      "criterion": "3. train_views=['PA','AP','PA']，train_targets=[[1,0],[0,1],[0,0]]，查詢 ['AP','PA','AP'] 回傳 [[0,1],[0.5,0],[0,1]]，請求未知或 train 內未出現的拍攝方式都拋 ValueError。train_views 與 train_targets 逐列對齊，列數不符時拋 ValueError。train_targets 為非空二維 0/1 標籤，否則拋 ValueError。若訓練拍攝方式與二維標籤皆零列，空查詢與非空查詢均須先拒絕空訓練集，ValueError 訊息包含 empty train_targets，與缺少指定拍攝方式的錯誤區分。",
+      "input": "view_baseline(['PA','AP','PA'], [[1,0],[0,1],[0,0]], ['AP','PA','AP'])",
+      "expected": "回傳 shape=(3,2) 的 NumPy 二維陣列，內容為 [[0,1],[0.5,0],[0,1]]，保留查詢順序與重複項。",
+      "test": "acceptance/test_t06.py::test_c3_view_baseline_column_rates_and_query_order"
+    },
+    {
+      "criterion": "4. scores=[0.8,0.2,0.1,0.7]，drains=[1,1,0,0]，patient_ids=['Z','A','Z','A']，threshold=0.5，draws=5。兩組 recall 都是 0.5，差值為 0。前四輪兩人各一次，末輪 Z 兩次。兩組區間依序為 [0.5,0.95] 和 [0.05,0.5]，差值區間 [0,0.9]。三者 valid 皆為 5。全為未標註時兩組和差值皆無法估計，valid 為 0，區間 [None,None]，draws=0 拋 ValueError。",
+      "input": "tube_recall([0.8,0.2,0.1,0.7], [1,1,0,0], ['Z','A','Z','A'], threshold=0.5, draws=5)",
+      "expected": "兩組 recall=0.5、difference=0。共同重抽依序為 ZA、AZ、ZA、ZA、ZZ。tube 區間為 [0.5,0.95]，no_tube 區間為 [0.05,0.5]，差值區間為 [0,0.9]，三個 valid 均為 5。",
+      "test": "acceptance/test_t06.py::test_c4_exact_seed42_shared_draw_sequence[False]"
+    },
+    {
+      "criterion": "5. 三個輸入皆空時兩群 images、patients、tp、fn、valid 和總 unannotated、valid 皆為 0，recall、auroc、difference 均為 None，三個區間均為 [None,None]，保留無陰性說明且不重抽。省略 draws 時預設 2,000 次。合法訓練集有 C 欄時 views=[] 須回傳形狀 (0,C) 的二維 NumPy 陣列。即使空查詢，零列或零欄訓練矩陣、對齊錯誤、非法拍攝方式、非法標籤都拋 ValueError。",
+      "input": "tube_recall([], [], [], threshold=0.5, draws=5)",
+      "expected": "兩組 images、patients、tp、fn、valid 均為 0，recall、auroc 均為 None。unannotated=0、difference=None、外層 valid=0，三個區間均為 [None,None]，auroc_reason 包含「無陰性」，不呼叫 patient_samples。",
+      "test": "acceptance/test_t06.py::test_c5_empty_inputs_return_empty_groups_without_sampling[options2-0.5]"
+    }
+  ],
+  "blind": {
+    "examples": [
+      {
+        "situation": "一般情況，兩組皆有陽性影像，包含未標註影像，同一病人跨組",
+        "input": "tube_recall([0.9,0.8,0.3,0.7,0.2,0.1,0.99], [1,1,1,0,0,0,None], ['A','A','A','A','A','A','B'], threshold=0.5, draws=2000)",
+        "expected": "{'tube':{'images':3,'patients':1,'tp':2,'fn':1,'recall':2/3,'auroc':None,'recall_interval':[2/3,2/3],'valid':2000},'no_tube':{'images':3,'patients':1,'tp':1,'fn':2,'recall':1/3,'auroc':None,'recall_interval':[1/3,1/3],'valid':2000},'unannotated':1,'difference':1/3,'auroc_reason':'無陰性','interval':[1/3,1/3],'valid':2000}",
+        "basis": "「先排除未標者，再用 T05 patient_samples 共同重抽病人，分群計算」、「同一病人可同時出現在兩組。以影像計 recall，patients 為該組不同病人數。」排除 B 後只剩 A，每次重抽結果相同。"
+      },
+      {
+        "situation": "分數略低於、等於及略高於閾值",
+        "input": "tube_recall([0.4999,0.5,0.5001,0.5], [1,1,1,0], ['A','A','A','A'], threshold=0.5, draws=1)",
+        "expected": "tube 的 images=3、patients=1、tp=2、fn=1、recall=2/3、recall_interval=[2/3,2/3]。no_tube 的 images=1、patients=1、tp=1、fn=0、recall=1、recall_interval=[1,1]。difference=-1/3，interval=[-1/3,-1/3]，三個 valid 均為 1。",
+        "basis": "「threshold 是固定的 val 閾值，使用 >=」、「difference 為有管減無管的 recall」。"
+      },
+      {
+        "situation": "機率下界、下界內側及閾值為 0",
+        "input": "tube_recall([0,0.0001,1], [1,1,0], ['A','A','A'], threshold=0, draws=1)",
+        "expected": "tube 的 tp=2、fn=0、recall=1。no_tube 的 tp=1、fn=0、recall=1。兩組 recall_interval 均為 [1,1]，difference=0，interval=[0,0]，三個 valid 均為 1。",
+        "basis": "「scores 為一維 [0,1] 機率」、「threshold 是固定的 val 閾值，使用 >=」。"
+      },
+      {
+        "situation": "機率上界、上界內側及閾值為 1",
+        "input": "tube_recall([0.9999,1,0], [1,1,0], ['A','A','A'], threshold=1, draws=1)",
+        "expected": "tube 的 tp=1、fn=1、recall=0.5、recall_interval=[0.5,0.5]。no_tube 的 tp=0、fn=1、recall=0、recall_interval=[0,0]。difference=0.5，interval=[0.5,0.5]，三個 valid 均為 1。",
+        "basis": "「scores 為一維 [0,1] 機率」、「threshold 是固定的 val 閾值，使用 >=」。"
+      },
+      {
+        "situation": "分數低於機率下界",
+        "input": "tube_recall([-0.0001,0.8], [1,0], ['A','B'], threshold=0.5)",
+        "expected": "拒絕輸入，分數 -0.0001 超出允許範圍。",
+        "basis": "「scores 為一維 [0,1] 機率」、「所有列（含未標註列）先驗證分數及病人識別碼」。"
+      },
+      {
+        "situation": "分數高於機率上界",
+        "input": "tube_recall([1.0001,0.8], [1,0], ['A','B'], threshold=0.5)",
+        "expected": "拒絕輸入，分數 1.0001 超出允許範圍。",
+        "basis": "「scores 為一維 [0,1] 機率」、「所有列（含未標註列）先驗證分數及病人識別碼」。"
+      },
+      {
+        "situation": "有胸管組全部命中，無胸管組全部漏判",
+        "input": "tube_recall([0.9,0.1], [1,0], ['A','A'], threshold=0.5, draws=2)",
+        "expected": "tube 的 recall=1、recall_interval=[1,1]。no_tube 的 recall=0、recall_interval=[0,0]。difference=1，interval=[1,1]，三個 valid 均為 2。",
+        "basis": "「difference 為有管減無管的 recall」、「以影像計 recall」。"
+      },
+      {
+        "situation": "有胸管組全部漏判，無胸管組全部命中",
+        "input": "tube_recall([0.1,0.9], [1,0], ['A','A'], threshold=0.5, draws=2)",
+        "expected": "tube 的 recall=0、recall_interval=[0,0]。no_tube 的 recall=1、recall_interval=[1,1]。difference=-1，interval=[-1,-1]，三個 valid 均為 2。",
+        "basis": "「difference 為有管減無管的 recall」、「以影像計 recall」。"
+      },
+      {
+        "situation": "同組病人影像數不均，依影像計算 recall，病人去重計數",
+        "input": "tube_recall([0.9,0.8,0.7,0.1,0.6,0.2], [1,1,1,1,0,0], ['A','A','A','B','A','B'], threshold=0.5, draws=100)",
+        "expected": "tube 的 images=4、patients=2、tp=3、fn=1、recall=0.75。no_tube 的 images=2、patients=2、tp=1、fn=1、recall=0.5。difference=0.25，unannotated=0，三個 valid 均為 100。",
+        "basis": "「同一病人可同時出現在兩組。以影像計 recall，patients 為該組不同病人數。」A、B 均有兩組影像，每次重抽兩組皆非空。"
+      },
+      {
+        "situation": "病人識別碼依字串原值分群，大小寫及前導零不同",
+        "input": "tube_recall([0.8,0.8,0.8,0.8,0.8], [1,1,1,1,1], ['A','a','01','1','A'], threshold=0.5, draws=2)",
+        "expected": "tube 的 images=5、patients=4、tp=5、fn=0、recall=1、recall_interval=[1,1]、valid=2。no_tube 的 patients=0、valid=0，difference=None，外層 valid=0。",
+        "basis": "「再依 T05 的字串原值分群」、「patients 為該組不同病人數」。"
+      },
+      {
+        "situation": "只有有胸管組，省略 draws 使用預設值",
+        "input": "tube_recall([0.8,0.2], [1,1], ['A','A'], threshold=0.5)",
+        "expected": "{'tube':{'images':2,'patients':1,'tp':1,'fn':1,'recall':0.5,'auroc':None,'recall_interval':[0.5,0.5],'valid':2000},'no_tube':{'images':0,'patients':0,'tp':0,'fn':0,'recall':None,'auroc':None,'recall_interval':[None,None],'valid':0},'unannotated':0,'difference':None,'auroc_reason':'無陰性','interval':[None,None],'valid':0}",
+        "basis": "「threshold, draws=2000」、「空組時該組 recall 及差異為 None，無有效重抽時 interval=[None,None]」、「依該組非空的重抽計算，零有效則區間 [None,None]」。"
+      },
+      {
+        "situation": "只有無胸管組，另有未標註影像",
+        "input": "tube_recall([0.8,0.2,0.9], [0,0,None], ['A','A','B'], threshold=0.5, draws=3)",
+        "expected": "{'tube':{'images':0,'patients':0,'tp':0,'fn':0,'recall':None,'auroc':None,'recall_interval':[None,None],'valid':0},'no_tube':{'images':2,'patients':1,'tp':1,'fn':1,'recall':0.5,'auroc':None,'recall_interval':[0.5,0.5],'valid':3},'unannotated':1,'difference':None,'auroc_reason':'無陰性','interval':[None,None],'valid':0}",
+        "basis": "「先排除未標者」、「空組時該組 recall 及差異為 None」、「零有效則區間 [None,None]」。"
+      },
+      {
+        "situation": "全部影像均未標註，未標張數包含同一病人的多張影像",
+        "input": "tube_recall([0.8,0.2,0.5], [None,None,None], ['A','A','B'], threshold=0.5, draws=5)",
+        "expected": "tube 與 no_tube 各為 {'images':0,'patients':0,'tp':0,'fn':0,'recall':None,'auroc':None,'recall_interval':[None,None],'valid':0}。unannotated=3，difference=None，auroc_reason='無陰性'，interval=[None,None]，外層 valid=0。不呼叫 patient_samples。",
+        "basis": "「unannotated 為未標張數」、「若全為未標註，兩組皆空，兩組與差值的 valid 皆為 0，不呼叫空序列的重抽。」"
+      },
+      {
+        "situation": "三個輸入全部為空",
+        "input": "tube_recall([], [], [], threshold=0.5, draws=5)",
+        "expected": "tube 與 no_tube 各為 {'images':0,'patients':0,'tp':0,'fn':0,'recall':None,'auroc':None,'recall_interval':[None,None],'valid':0}。unannotated=0，difference=None，auroc_reason='無陰性'，interval=[None,None]，外層 valid=0。不呼叫空序列的重抽。",
+        "basis": "「沒有可分群的陽性影像時回報空群，包括三個輸入全空」、「不呼叫空序列的重抽」。"
+      },
+      {
+        "situation": "共同重抽病人，部分抽樣只有單一組，分別計算有效次數且不補抽",
+        "input": "tube_recall([0.9,0.1], [1,0], ['A','B'], threshold=0.5, draws=4)；指定 T05 patient_samples 的四次回傳病人序列依序為 ['A','A']、['A','B']、['B','B']、['A','B']。",
+        "expected": "tube 的 recall=1、valid=3、recall_interval=[1,1]。no_tube 的 recall=0、valid=3、recall_interval=[0,0]。difference=1，外層 valid=2，interval=[1,1]。總共只抽 4 次。",
+        "basis": "「共同重抽病人，分群計算」、「依該組非空的重抽計算」、「valid 為分母均非零的抽樣次數」、「不補抽」。"
+      },
+      {
+        "situation": "原始兩組皆非空，但沒有任何一次重抽同時包含兩組",
+        "input": "tube_recall([0.9,0.1], [1,0], ['A','B'], threshold=0.5, draws=2)；指定 T05 patient_samples 的兩次回傳病人序列為 ['A','A']、['B','B']。",
+        "expected": "tube 的 recall=1、valid=1、recall_interval=[1,1]。no_tube 的 recall=0、valid=1、recall_interval=[0,0]。原始 difference=1，外層 valid=0，interval=[None,None]。",
+        "basis": "「difference 為有管減無管的 recall」、「valid 為分母均非零的抽樣次數」、「無有效重抽時 interval=[None,None]」。"
+      },
+      {
+        "situation": "原始組別非空，但其中一組的有效重抽次數為零",
+        "input": "tube_recall([0.9,0.1], [1,0], ['A','B'], threshold=0.5, draws=1)；指定 T05 patient_samples 回傳 ['A','A']。",
+        "expected": "tube 的 recall=1、valid=1、recall_interval=[1,1]。no_tube 的 recall=0、valid=0、recall_interval=[None,None]。difference=1，外層 valid=0，interval=[None,None]。",
+        "basis": "「tube 與 no_tube 各自另含 recall_interval 與 valid，依該組非空的重抽計算，零有效則區間 [None,None]。」"
+      },
+      {
+        "situation": "三組區間皆使用 2.5 與 97.5 百分位線性內插",
+        "input": "tube_recall([0.9,0.1,0.1,0.9], [1,0,1,0], ['A','A','B','B'], threshold=0.5, draws=2)；指定 T05 patient_samples 的兩次回傳病人序列為 ['A','A']、['B','B']。",
+        "expected": "兩組原始 recall 均為 0.5，difference=0。tube 重抽 recall 為 [1,0]，no_tube 為 [0,1]，兩組 recall_interval 均為 [0.025,0.975]。共同重抽差值為 [1,-1]，interval=[-0.95,0.95]。三個 valid 均為 2。",
+        "basis": "「三組區間均用 T05 的 2.5 與 97.5 百分位線性內插，不補抽」、「共同重抽病人，分群計算」。"
+      },
+      {
+        "situation": "未標註病人必須在重抽前排除，跨組病人保留兩組影像",
+        "input": "tube_recall([0.8,0.1,0.9,0.2], [1,0,None,None], ['A','A','B','A'], threshold=0.5, draws=4)",
+        "expected": "重抽病人僅有 A。tube 的 images=1、patients=1、recall=1、valid=4。no_tube 的 images=1、patients=1、recall=0、valid=4。unannotated=2，difference=1，interval=[1,1]，外層 valid=4。",
+        "basis": "「先排除未標者，再用 T05 patient_samples 共同重抽病人」、「同一病人可同時出現在兩組。」"
+      },
+      {
+        "situation": "draws 低於正整數下界",
+        "input": "tube_recall([0.8,0.2], [1,0], ['A','A'], threshold=0.5, draws=-1)",
+        "expected": "拒絕輸入，draws=-1 不符合正整數要求。",
+        "basis": "「draws 沿用 T05 的正整數要求。」"
+      },
+      {
+        "situation": "draws 為零",
+        "input": "tube_recall([0.8,0.2], [1,0], ['A','A'], threshold=0.5, draws=0)",
+        "expected": "拒絕輸入，draws=0 不符合正整數要求。",
+        "basis": "「draws 沿用 T05 的正整數要求。」"
+      },
+      {
+        "situation": "draws 剛好為最小正整數",
+        "input": "tube_recall([0.8,0.2], [1,0], ['A','A'], threshold=0.5, draws=1)",
+        "expected": "接受輸入。三個 valid 均為 1，tube 的 recall_interval=[1,1]，no_tube 的 recall_interval=[0,0]，interval=[1,1]。",
+        "basis": "「draws 沿用 T05 的正整數要求」、「三組區間均用 T05 的 2.5 與 97.5 百分位線性內插」。"
+      },
+      {
+        "situation": "draws 為非整數",
+        "input": "tube_recall([0.8,0.2], [1,0], ['A','A'], threshold=0.5, draws=1.5)",
+        "expected": "拒絕輸入，draws=1.5 不符合正整數要求。",
+        "basis": "「draws 沿用 T05 的正整數要求。」"
+      },
+      {
+        "situation": "空資料仍傳入不合法的 draws",
+        "input": "tube_recall([], [], [], threshold=0.5, draws=0)",
+        "expected": "拒絕輸入，draws=0 不符合正整數要求。",
+        "basis": "「draws 沿用 T05 的正整數要求。」文字未提供空資料可豁免此要求的例外。"
+      },
+      {
+        "situation": "scores 為二維資料",
+        "input": "tube_recall([[0.8],[0.2]], [1,0], ['A','B'], threshold=0.5)",
+        "expected": "拒絕輸入，scores 不符合一維要求。",
+        "basis": "「scores 為一維 [0,1] 機率」。"
+      },
+      {
+        "situation": "胸管標記超出允許集合",
+        "input": "tube_recall([0.8,0.2], [2,-1], ['A','B'], threshold=0.5)",
+        "expected": "拒絕輸入，2 與 -1 均不是允許的胸管標記。",
+        "basis": "「drains 為 1 有胸管、0 無胸管、None 未標」。"
+      },
+      {
+        "situation": "胸管標記數量與影像數量不一致",
+        "input": "tube_recall([0.8,0.2], [1], ['A','B'], threshold=0.5)",
+        "expected": "拒絕輸入，兩張影像只有一個胸管標記，無法逐列分群。",
+        "basis": "「drains 為 1 有胸管、0 無胸管、None 未標，patient_ids 為對齊的病人字串」、「所有列（含未標註列）先驗證分數及病人識別碼」。"
+      },
+      {
+        "situation": "病人識別碼數量與影像數量不一致",
+        "input": "tube_recall([0.8,0.2], [1,0], ['A'], threshold=0.5)",
+        "expected": "拒絕輸入，兩張影像只有一個病人識別碼。",
+        "basis": "「patient_ids 為對齊的病人字串」。"
+      },
+      {
+        "situation": "未標註列具有非法分數",
+        "input": "tube_recall([0.8,1.1], [1,None], ['A','B'], threshold=0.5)",
+        "expected": "拒絕輸入，未標註列的分數 1.1 超出 [0,1]。",
+        "basis": "「所有列（含未標註列）先驗證分數及病人識別碼」。"
+      },
+      {
+        "situation": "全部未標註且具有非法分數",
+        "input": "tube_recall([-0.1], [None], ['A'], threshold=0.5)",
+        "expected": "拒絕輸入，未標註列的分數 -0.1 超出 [0,1]，不能直接回報空群。",
+        "basis": "「所有列（含未標註列）先驗證分數及病人識別碼」。"
+      },
+      {
+        "situation": "已標註列的病人識別碼不是字串",
+        "input": "tube_recall([0.8], [1], [123], threshold=0.5)",
+        "expected": "拒絕輸入，病人識別碼 123 不符合字串要求。",
+        "basis": "「patient_ids 為對齊的病人字串」、「所有列（含未標註列）先驗證分數及病人識別碼」。"
+      },
+      {
+        "situation": "未標註列缺少病人識別碼",
+        "input": "tube_recall([0.8,0.2], [1,None], ['A',None], threshold=0.5)",
+        "expected": "拒絕輸入，未標註列的病人識別碼 None 不符合字串要求。",
+        "basis": "「patient_ids 為對齊的病人字串」、「所有列（含未標註列）先驗證分數及病人識別碼」。"
+      },
+      {
+        "situation": "拍攝方式基線，PA 與 AP 分別計算多欄陽性比例，查詢順序不同且含重複值",
+        "input": "view_baseline(['PA','AP','PA','AP','PA'], [[1,0,1],[0,1,1],[1,1,0],[0,0,1],[0,0,0]], ['AP','PA','AP'])",
+        "expected": "回傳 shape=(3,3) 的 numpy 二維陣列，內容為 [[0,0.5,1],[2/3,1/3,1/3],[0,0.5,1]]。",
+        "basis": "「以 train 內各拍攝方式逐欄陽性比例回傳 numpy 二維分數。只允許 PA、AP。」"
+      },
+      {
+        "situation": "拍攝方式基線只有 PA 訓練資料，查詢 PA，陽性比例涵蓋 0 與 1",
+        "input": "view_baseline(['PA','PA'], [[1,0],[1,0]], ['PA'])",
+        "expected": "回傳 shape=(1,2) 的 numpy 二維陣列，內容為 [[1,0]]。",
+        "basis": "「以 train 內各拍攝方式逐欄陽性比例回傳 numpy 二維分數。只允許 PA、AP。」"
+      },
+      {
+        "situation": "拍攝方式基線只有一筆 AP 訓練資料及一個目標欄位",
+        "input": "view_baseline(['AP'], [[1]], ['AP','AP'])",
+        "expected": "回傳 shape=(2,1) 的 numpy 二維陣列，內容為 [[1],[1]]。",
+        "basis": "「以 train 內各拍攝方式逐欄陽性比例回傳 numpy 二維分數」、「禁止空訓練集」。"
+      },
+      {
+        "situation": "拍攝方式基線使用合法訓練資料及空查詢",
+        "input": "view_baseline(['PA','AP'], [[1,0,1],[0,1,0]], [])",
+        "expected": "回傳 shape=(0,3) 的 numpy 二維空陣列，保留三個目標欄位。",
+        "basis": "「獨立拍攝方式基線允許空查詢，仍須先驗證訓練資料」、「逐欄陽性比例回傳 numpy 二維分數」。"
+      },
+      {
+        "situation": "拍攝方式基線的訓練集為空，查詢非空",
+        "input": "view_baseline([], numpy.empty((0,2)), ['PA'])",
+        "expected": "拒絕輸入，訓練集為空。",
+        "basis": "「禁止空訓練集。」"
+      },
+      {
+        "situation": "拍攝方式基線的訓練集與查詢皆為空",
+        "input": "view_baseline([], numpy.empty((0,2)), [])",
+        "expected": "拒絕輸入，不能因查詢為空而略過空訓練集驗證。",
+        "basis": "「獨立拍攝方式基線允許空查詢，仍須先驗證訓練資料。禁止空訓練集。」"
+      },
+      {
+        "situation": "訓練資料包含不允許的拍攝方式",
+        "input": "view_baseline(['PA','LAT'], [[1,0],[0,1]], ['PA'])",
+        "expected": "拒絕輸入，訓練資料中的 LAT 不在允許集合內。",
+        "basis": "「只允許 PA、AP。」"
+      },
+      {
+        "situation": "查詢包含不允許的拍攝方式",
+        "input": "view_baseline(['PA','AP'], [[1],[0]], ['PA','LAT'])",
+        "expected": "拒絕輸入，查詢中的 LAT 不在允許集合內。",
+        "basis": "「只允許 PA、AP。」"
+      },
+      {
+        "situation": "拍攝方式使用非指定大小寫",
+        "input": "view_baseline(['PA','AP'], [[1],[0]], ['pa'])",
+        "expected": "拒絕輸入，'pa' 不在指定的 PA、AP 集合內。",
+        "basis": "「只允許 PA、AP。」"
+      },
+      {
+        "situation": "空查詢仍須驗證訓練拍攝方式",
+        "input": "view_baseline(['LAT'], [[1,0]], [])",
+        "expected": "拒絕輸入，訓練資料中的 LAT 不合法。",
+        "basis": "「只允許 PA、AP」、「獨立拍攝方式基線允許空查詢，仍須先驗證訓練資料。」"
+      },
+      {
+        "situation": "訓練拍攝方式與目標列數不一致",
+        "input": "view_baseline(['PA','AP'], [[1,0]], ['PA'])",
+        "expected": "拒絕輸入，兩筆拍攝方式只有一列訓練目標，無法依拍攝方式逐欄統計。",
+        "basis": "「以 train 內各拍攝方式逐欄陽性比例回傳 numpy 二維分數」、「仍須先驗證訓練資料」。"
+      },
+      {
+        "situation": "空查詢搭配訓練拍攝方式與目標列數不一致",
+        "input": "view_baseline(['PA'], [[1,0],[0,1]], [])",
+        "expected": "拒絕輸入，訓練拍攝方式與目標列數不一致。",
+        "basis": "「獨立拍攝方式基線允許空查詢，仍須先驗證訓練資料。」"
+      }
+    ],
+    "open_questions": [
+      "threshold 是否也必須落在 [0,1]？例如 threshold=-0.01 或 1.01 時，應拒絕輸入，還是直接依 >= 計算？",
+      "病人識別碼為空字串或全空白字串時是否有效？例如 patient_ids=['','   '] 應拒絕還是依原值視為兩位病人？",
+      "訓練集只有 PA，但查詢 AP 時應如何處理？例如 view_baseline(['PA'], [[1,0]], ['AP']) 應拒絕、使用全體訓練比例，還是回傳其他指定分數？",
+      "train_targets 的陽性與陰性是否限定為 1 與 0？若包含 -1、2 或 0.5 等標記，應拒絕、排除該欄該筆資料，還是採用其他陽性判定規則？",
+      "train_targets 有訓練列但沒有任何目標欄位時，例如 view_baseline(['PA'], numpy.empty((1,0)), ['PA'])，應視為空訓練集而拒絕，還是允許回傳 shape=(1,0) 的陣列？"
+    ]
+  }
+}
