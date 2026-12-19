@@ -159,5 +159,5 @@ def quota_line(name):
 
 
 def show_quota(names):
-    for name in dict.fromkeys(names):
+    for name in dict.fromkeys("codex" if n == "codex_review" else n for n in names):
         print(quota_line(name), flush=True)

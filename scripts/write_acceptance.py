@@ -105,7 +105,7 @@ def try_generated(result, test_path, cfg, criteria):
     error = check_tests(result.get("test_code", ""))
     for shell in result.get("shells", []):
         if shell["path"] in _project.protected(cfg):
-            return "不可建立保留給使用者的檔案", 0
+            return "不可建立受保護的檔案", 0
         error = error or check_shell(shell["path"], shell["code"])
     if error:
         return error, 0

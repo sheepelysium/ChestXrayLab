@@ -1,9 +1,8 @@
-# AI 開發流程設定。切換 agent 只要改 [roles]。
-
+# ChestXrayLab 本次授權只用 GPT 訂閱。不得自動替換供應商。
 [roles]
-implementer = "claude"   # claude | codex | copilot（Copilot 僅限完整流程）
-verifier    = "gemini"   # 必須跟 implementer 不同 family，run_agent.py 會檢查
-checker     = "gemini"    # lite.py 動工前的規格檢查；同樣必須跟 implementer 不同 family
+implementer = "codex"
+verifier    = "codex_review"
+checker     = "codex_review"
 
 [verify]
 jobs = 4                       # 僅平行跑鎖定回歸。AI_FLOW_JOBS 可設 1～4，外部隱藏測試固定單路
@@ -32,8 +31,14 @@ implement_args = ["--permission-mode", "acceptEdits"]  # run_ticket.py 當 imple
 
 [agents.codex]
 family     = "openai"
-cmd        = ["codex", "exec", "-"]
+cmd        = ["codex", "exec", "--ephemeral", "--model", "gpt-6.3-astra", "-"]
 implement_args = ["--sandbox", "workspace-write"]
+prompt_via = "stdin"
+
+[agents.codex_review]
+family     = "openai"
+cmd        = ["codex", "exec", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only",
+              "--model", "gpt-6.3-astra", "-c", 'model_reasoning_effort="low"', "-"]
 prompt_via = "stdin"
 
 [agents.gemini]
@@ -55,29 +60,21 @@ heartbeat_seconds = 15   # 等待子腳本輸出時的心跳
 show_quota = true        # 開跑前只查本批設定的角色。只提示，不切換帳號或模型
 
 [handoff]
+gpt_only = true  # 僅本專案，實作與驗收同家族、不同 CLI 工作階段
 revision = "8bcf6a9cb0ac708fea0709d6b892d6f93c673c1d"
 evidence = ["reports/M1_summary.md", "data/splits/split_v1.csv", "data/splits/split_v1.sha256"]
-protected = ["DEV_SPEC.md", "pyproject.toml", "uv.lock"]
-
-[learning.train_step]
-file = "src/chestxraylab/train_step.py"
-test = "tests/test_train_step.py"
-
-[learning.loss]
-file = "src/chestxraylab/losses.py"
-test = "tests/test_losses.py"
-
-[learning.lora]
-file = "src/chestxraylab/lora.py"
-test = "tests/test_lora.py"
+protected = ["DEV_SPEC.md", "pyproject.toml", "uv.lock", "tests/test_train_step.py",
+             "tests/test_training_pipeline.py", "tests/test_repo_hygiene.py", "tests/test_flow.py",
+             "tests/test_linear_probe.py"]
 
 [jobs.linear_probe]
 script = "scripts/06_train_linear_probe.py"
-requires = ["train_step"]
+tests = ["tests/test_train_step.py", "tests/test_training_pipeline.py", "tests/test_linear_probe.py"]
 home_only = true
 inputs = ["src/chestxraylab/train.py", "src/chestxraylab/train_step.py", "src/chestxraylab/dataset.py",
           "src/chestxraylab/transforms.py", "src/chestxraylab/models.py", "src/chestxraylab/metrics.py",
-          "src/chestxraylab/data.py", "src/chestxraylab/split.py", "data/splits/split_v1.csv", "uv.lock"]
+          "src/chestxraylab/data.py", "src/chestxraylab/split.py", "src/chestxraylab/cache.py",
+          "data/splits/split_v1.csv", "data/splits/split_v1.sha256", "uv.lock"]
 outputs = ["reports/runs/linear_probe/history.json", "reports/runs/linear_probe/curves.png",
            "checkpoints/linear_probe/best.pt", "checkpoints/linear_probe/val_probs.npy"]
 heartbeat_seconds = 15

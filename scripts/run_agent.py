@@ -45,6 +45,24 @@ def find_executable(name):
     return shutil.which(name)
 
 
+def check_roles(cfg, role):
+    """只有本專案明示 GPT 限定時，才接受分開的 Codex 實作與審查設定。"""
+    roles, agents = cfg["roles"], cfg["agents"]
+    if cfg.get("handoff", {}).get("gpt_only"):
+        expected = {"implementer": "codex", "verifier": "codex_review", "checker": "codex_review"}
+        if roles != expected or any(
+            agents[name]["family"] != "openai" or agents[name]["cmd"][:2] != ["codex", "exec"]
+            for name in expected.values()
+        ):
+            raise SystemExit("本專案只授權 Codex 實作與獨立的 Codex 審查設定")
+        return
+    worker = agents[roles["implementer"]]
+    for key in (["verifier", "checker"] if role == "checker" else ["verifier"]):
+        if agents[roles[key]]["family"] == worker["family"]:
+            print(f"拒絕執行：{key} 與 implementer 必須是不同家的模型。", file=sys.stderr)
+            sys.exit(2)
+
+
 def main():
     parser = argparse.ArgumentParser(usage=__doc__)
     parser.add_argument("role")
@@ -59,15 +77,7 @@ def main():
     if args.role not in roles:
         raise SystemExit(f"未知的角色 {args.role}，可用：{', '.join(roles)}")
 
-    implementer, verifier = agents[roles["implementer"]], agents[roles["verifier"]]
-    if implementer["family"] == verifier["family"]:
-        print(f"拒絕執行：implementer 與 verifier 同屬 {verifier['family']}，"
-              "驗收者必須是不同家的模型。請修改 ai-flow.toml。", file=sys.stderr)
-        sys.exit(2)
-
-    if args.role == "checker" and agents[roles["checker"]]["family"] == implementer["family"]:
-        print(f"拒絕執行：checker 與 implementer 同屬 {implementer['family']}。請修改 ai-flow.toml。", file=sys.stderr)
-        sys.exit(2)
+    check_roles(cfg, args.role)
 
     agent = agents[roles[args.role]]
     prompt = args.prompt_file.read_text(encoding="utf-8")

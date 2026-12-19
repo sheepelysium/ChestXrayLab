@@ -129,7 +129,7 @@ def main():
     for round_no in range(1, MAX_ROUNDS + 1):
         print(f"\n===== 第 {round_no}/{MAX_ROUNDS} 輪：implementer（{cfg['roles']['implementer']}）實作 {ticket} =====")
         code, reply = run_implementer(ticket, lock, cfg, feedback)
-        if cfg.get("learning") or cfg.get("handoff"):
+        if cfg.get("jobs") or cfg.get("handoff"):
             _project.guard(ROOT, cfg, flow_worktree_changes())
         if code:
             sys.exit(code if code in ERRORS else 70)

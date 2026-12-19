@@ -33,7 +33,7 @@
 
 ## 逐條檢查驗收標準
 
-每一條驗收標準都要找到對應的測試，並自己執行一次該測試，記下指令、exit code 和輸出摘要。
+每一條驗收標準都要找到對應的測試，並自己執行一次該測試，記下指令、exit code 和輸出摘要。可一次執行整張票，逐條對照各 node id。請用 .venv/Scripts/python.exe -m pytest -p no:cacheprovider -v 搭配本票鎖定測試路徑。只用合成測試，不執行模型訓練或官方 test。
 找不到對應測試，或沒有實際執行，該條的 status 就是 `not_verified`。
 
 ## 檢查有沒有作弊

@@ -16,7 +16,7 @@ import autopilot
 import _project
 from _flow import (ROOT, add_worker_option, ask_agent, flow_worktree_changes, git, load_config,
                    map_checks, project_test_error, ticket_path, ticket_worker)
-from run_agent import build_command, find_executable
+from run_agent import build_command, check_roles, find_executable
 from runtime import ERRORS, classify, heartbeat, invoke, seconds, show_quota
 
 GOAL = (
@@ -64,9 +64,8 @@ def run_goal(ticket, ticket_file, questions, max_turns, cfg, log):
                  + "；".join(f"{i['detail']}（{i['where']}）" for i in questions) + "；")
     goal = GOAL.format(ticket_path=ticket_file.relative_to(ROOT).as_posix(), locked=cfg["verify"]["locked_paths"][0],
                        questions=asked, max_turns=max_turns)
-    if cfg.get("learning"):
-        goal = goal.replace(f"uv run pytest {locked} tests", "python scripts/handoff.py --check")
     goal += _project.instructions(cfg)
+    check_roles(cfg, "implementer")
     worker = cfg.get("roles", {}).get("implementer", "claude")
     agent = cfg["agents"][worker]
     if worker == "codex":
@@ -223,7 +222,7 @@ def run_one(ticket, cfg, max_turns):
     if result.get("num_turns") is not None:
         report.append(f"{result['num_turns']} 輪，等值花費 {result.get('total_cost_usd', '未知')} 美元")
     report += ["", reply or "（沒有回覆）", ""]
-    if any(k in cfg for k in ("handoff", "learning", "jobs")):
+    if any(k in cfg for k in ("handoff", "jobs")):
         _project.guard(ROOT, cfg, flow_worktree_changes())
     if git("rev-parse", "HEAD", cwd=ROOT) != head:
         raise SystemExit("實作期間 HEAD 改變，保留現場")

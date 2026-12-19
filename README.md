@@ -1,10 +1,12 @@
 # ChestXrayLab
 
-在 NIH ChestX-ray14 上微調影像模型，做 14 類胸部 X 光多標籤分類的實驗（作品集與學習用專案）。
+在 NIH ChestX-ray14 上比較 14 類多標籤影像分類的微調策略與預訓練來源，並驗證 AI-Flow 工程流程。**非醫療用途**，不可用於診斷或臨床決策。
 
-**非醫療用途**：本專案只用於研究與學習，不可用於診斷或任何臨床決策。
+[M1 已交付](reports/M1_summary.md)。M2 已具備 Linear Probe 訓練流程，尚待正式機實驗。其他進度以 [AI-Flow 盤點](reports/AI-Flow.md)、[規格審查](reports/spec_review.md) 與 [DEV_SPEC](DEV_SPEC.md) 為準。
 
-目前進度：M1（資料盤點、完整性核對、切分）。規格見 [`DEV_SPEC.md`](DEV_SPEC.md)。
+## 架構
+
+鎖定切分與中繼資料依影像、病人對齊 → 512 px 灰階快取 → 三色版、訓練增強與正規化 → ViT-B/14 的 CLS 特徵 → 14 個 logits。只有影像送入分類器。訓練使用 BCEWithLogitsLoss，評估時逐類 sigmoid。M2 凍結骨幹，按 val macro AUROC 早停，最佳分類頭與當輪驗證機率留在本機。每輪 loss、時間、GPU 峰值與曲線輸出至 `reports/runs/linear_probe/`。
 
 ## 資料
 
@@ -15,23 +17,19 @@
 
 原始資料不進版控。
 
-## 執行
+## 接續與回歸
 
-```
-uv sync
-bash scripts/download_images.sh 0 1            # 下載 12 個官方壓縮檔（約 45 GB）
-uv run python scripts/01_inventory.py          # 用官方中繼資料核對數字
-uv run python scripts/02_verify_images.py md5  # 對照官方 MD5
-uv run python scripts/02_verify_images.py extract
-uv run python scripts/02_verify_images.py scan # 逐張開啟並找重複影像
-uv run python scripts/03_split.py              # 切分預覽
-uv run python scripts/04_build_cache.py        # 建立 512 px 快取
-uv run python scripts/05_m1_summary.py         # M1 總結報告
-uv run python scripts/06_train_linear_probe.py # M2：訓練 linear probe（只用 train／val）
-uv run pytest
+在已有資料的機器沿用 M1，不需重新切分或重建快取。PowerShell 在專案根目錄執行以下唯讀盤點與測試。
+
+```powershell
+$env:PYTHONIOENCODING = "utf-8"
+uv sync --locked
+uv run --locked python scripts/handoff.py --check
+uv run --locked python scripts/jobs.py status linear_probe
+uv run --locked python scripts/jobs.py check linear_probe
 ```
 
-Windows 終端請先設定 `PYTHONIOENCODING=utf-8`。
+正式訓練前須通過主機與 CUDA 測試。授權、長任務及失敗處理見 [AI-Flow 操作](docs/AI-Flow.md)。確認每個版本的 test 資格後，僅在 M6 評估一次。
 
 ## 在另一台機器重建資料
 
@@ -43,12 +41,15 @@ Windows 終端請先設定 `PYTHONIOENCODING=utf-8`。
    （`README_CHESTXRAY.pdf`、`FAQ_CHESTXRAY.pdf`、`LOG_CHESTXRAY.pdf` 是說明文件，可一併下載備查）
 3. 從 [NEATX 的 Zenodo 頁面](https://zenodo.org/records/14944064)下載 `NIH-CX14_TubeAnnotations_NonExperts_aggregated.csv`，放進 `data/external/`
 4. `bash scripts/download_images.sh 0 1` 下載影像（可續傳；想並行就開 4 個終端分別跑 `0 4`、`1 4`、`2 4`、`3 4`）
-5. 依序執行 `02_verify_images.py` 的 `md5`、`extract`、`scan`。`scan` 產出的 `reports/02_verify_images.md` 應與 repo 內的版本相同（`git diff` 沒有差異），代表這台機器的影像與鎖定切分時用的那份一致
-6. `uv run pytest`
+5. 只在缺少影像的新環境，依原始 M1 報告核對原始檔與 512 px 快取。已有完整資料的環境跳過重建。切分永遠沿用版控檔案。
+6. 核對 [RAD-DINO 公開清單](reports/M5_overlap.md)，執行上述回歸。
 
 磁碟需求：壓縮檔約 45 GB，解壓後約 45 GB。壓縮檔在 MD5 相符且解壓完成後可以刪除。
 
 ## 限制
+
+- **預訓練重疊**，RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）。[清單核對](reports/M5_overlap.md) 不能排除 DINOv2 也有重疊
+- **樣本限制**，224 px 可能丟失小病灶細節。Hernia 在 val 只有 14 張陽性。NEATX 只有氣胸陽性，分群 AUROC 無法估計
 
 - **非醫療用途**：結果不可用於診斷、分診或任何臨床決策
 - **單一機構**：資料全部來自 NIH Clinical Center

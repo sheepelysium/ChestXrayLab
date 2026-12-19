@@ -651,7 +651,7 @@ def main():
     if args.quota:
         if args.tickets or args.pending or args.push or args.milestone or args.worker:
             parser.error("--quota 請單獨使用")
-        show_quota([*cfg["roles"].values(), "codex", "gemini"])
+        show_quota(cfg["roles"].values())
         return
     STATE["heartbeat"] = seconds(cfg, "heartbeat_seconds", 15)
     seconds(cfg, "timeout_seconds", 900)
@@ -681,7 +681,7 @@ def main():
                          + "\n先看上面的 pytest 輸出。常見原因是這台電腦缺套件（用 uv sync 後以 uv run 執行），"
                          "或既有功能已經退步。")
 
-    if any(k in cfg for k in ("learning", "jobs", "handoff")):
+    if any(k in cfg for k in ("jobs", "handoff")):
         waits = cfg["_waits"] = _project.gates(ROOT, cfg, args.tickets, has_feat_commit)
         held = set(waits)
         for t in args.tickets:

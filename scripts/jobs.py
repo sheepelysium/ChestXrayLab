@@ -7,11 +7,12 @@ import re
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
-from _flow import ROOT, git, load_config
-from _project import evidence, job_signature, learning_state, local
+from _flow import ROOT, git, load_config, parse_junit
+from _project import evidence, job_signature, local
 from runtime import terminate
 
 
@@ -75,19 +76,36 @@ def outcome(root, name, rule):
     return "通過"
 
 
+def check_training_host():
+    host = git("config", "--local", "--get", "aiFlow.trainingHost", cwd=ROOT, check=False)
+    if not host or host.casefold() != socket.gethostname().casefold():
+        raise SystemExit("此機未設定為正式訓練機")
+
+
+def check_tests(root, tests):
+    """正式任務前須實際執行技術測試，包括 CUDA 案例。"""
+    paths = [str(local(root, path)) for path in tests]
+    if not paths or not all(Path(path).is_file() for path in paths):
+        raise SystemExit("缺少任務前置測試")
+    with tempfile.TemporaryDirectory() as folder:
+        report = Path(folder) / "results.xml"
+        cmd = [sys.executable, "-m", "pytest", *paths, "-q", "-p", "no:cacheprovider",
+               f"--junitxml={report}"]
+        result = subprocess.run(cmd, cwd=root, capture_output=True, timeout=600)
+        counts = parse_junit(report)
+        if (result.returncode or not counts["tests"] or counts["skipped"]
+                or counts["failures"] or counts["errors"]):
+            details = (result.stdout + result.stderr).decode("utf-8", "replace")[-1500:]
+            raise SystemExit(f"任務前置測試未全部通過：{counts}\n{details}")
+
+
 def validate(name, cfg, rule, resume):
     evidence(ROOT, cfg)
     for key in ("timeout_seconds", "heartbeat_seconds"):
         if type(rule.get(key)) is not int or rule[key] < 1:
             raise SystemExit(f"{key} 必須是正整數")
-    for exercise in rule.get("requires", []):
-        state = learning_state(ROOT, cfg, exercise, verify=True)
-        if state != "通過":
-            raise SystemExit(f"{exercise} {state}，不啟動")
     if rule.get("home_only"):
-        host = git("config", "--local", "--get", "aiFlow.trainingHost", cwd=ROOT, check=False)
-        if not host or host.casefold() != socket.gethostname().casefold():
-            raise SystemExit("此機未設定為正式訓練機")
+        check_training_host()
     script = local(ROOT, rule["script"])
     if script.suffix != ".py" or not script.is_file():
         raise SystemExit("找不到 Python 任務")
@@ -98,6 +116,7 @@ def validate(name, cfg, rule, resume):
         cmd.extend(rule["resume_args"])
     elif outputs(ROOT, rule):
         raise SystemExit("已有成果，拒絕覆寫")
+    check_tests(ROOT, rule.get("tests", []))
     return cmd
 
 
@@ -109,6 +128,7 @@ def monitor(folder, cmd, rule, signature, token):
     state = folder / "state.json"
     with log.open("xb") as stream:
         proc = subprocess.Popen(cmd, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
+                                env={**os.environ, "AI_FLOW_JOB_RUN": token},
                                 stdin=subprocess.DEVNULL, start_new_session=os.name != "nt")
         try:
             data.update(pid=proc.pid, heartbeat=time.time())

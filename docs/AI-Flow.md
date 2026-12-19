@@ -1,15 +1,21 @@
 # 從 M2 接手
 
-DEV_SPEC.md 與 CLAUDE.md 的家教規則持續有效。M1 以 8bcf6a9 為基準，檢查總結及兩份切分檔。AI-Flow 只接剩餘工作，不建立假的 M1 完成票。T01 是 M2 訓練後的成果整理。M3、M4 的 loss 與 LoRA 練習已預留，待進入各里程碑才建立介面與測試。
+非醫療用途。M1 基準為 `8bcf6a9`，沿用總結與切分證據，禁止重跑或補造 M1 票。工程驗收通過即依依賴推進。權限依當次對話，這份文件不授權開批。
 
-## 目前可用的操作
+## 本機檢查
 
-Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。下列指令均在專案根目錄執行。
+Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python，正式實驗使用規格的 3.11。只在新環境安裝鎖定依賴，避免替換其他環境。
 
-1. `uv run python scripts/handoff.py --check` 盤點 Git、基準、練習、任務與待辦。一般回歸只容許指定作業原本的 NotImplementedError。標準 pytest 仍會如實顯示待寫測試的失敗。changes 非空時只盤點，不自動提交。
-2. 本人完成 train_step 後用 `uv run pytest tests/test_train_step.py` 及完整 pytest 驗證。需要提示時依序為觀念、方向、程式碼，一次一段。
-3. 只在家中正式機由本人設定 `git config --local aiFlow.trainingHost ([System.Net.Dns]::GetHostName())`。不要在公司設定。先核對資料與環境，再用 `uv run python scripts/jobs.py check linear_probe` 檢查練習與主機限制。此檢查不下載模型、不驗證全部影像。
-4. 取得訓練授權後，將 check 換成 start。用 status 查狀態、stop 要求結束，日誌在 .cache/jobs/linear_probe/。每 15 秒更新監控心跳，24 小時逾時。只使用 train 與 val，種子 42。原始 06 腳本沒有主機檢查，請使用管理入口。best.pt 只保存最佳權重，目前不能從中斷 epoch 續訓，不自動重跑。
-5. 訓練成功後先確認 Git 變更，依對話授權分開保存程式與可提交報告。工作區乾淨且已取得實作者、模型用量及提交授權後，才用 `uv run python scripts/lite.py T01`。預設 Claude 實作、Gemini 檢查與審查。僅允許 Codex 時勿啟動。完成後以 Q1、Q2、Q6 練口試，等使用者確認再規劃 M3。
+1. `uv run --locked python scripts/handoff.py --check` 核對 Git、M1 證據、票券依賴、任務、tests/ 與完成票的鎖定回歸。pytest 失敗會回傳非零。changes 非空先檢視，不開批。
+2. `uv run --locked python scripts/jobs.py status linear_probe` 查狀態。成功狀態必須與程式、輸入簽章及四份成果一致才能放行 T01。舊成果失配先核對，不刪檔重跑。
+3. 只有使用者在家中正式機設定 `git config --local aiFlow.trainingHost ([System.Net.Dns]::GetHostName())`。兩機都有同型 GPU，不自動登記。確認 train／val 快取與環境後用 `uv run --locked python scripts/jobs.py check linear_probe`，不下載模型。未登記、技術測試失敗或略過、已有產物都禁止開始。
+4. 只有當次明確授權後由使用者手動將 check 換成 start。不要直接執行 06 腳本。status 查詢、stop 要求結束，心跳 15 秒，逾時 24 小時。日誌在 `.cache/jobs/linear_probe/`。best.pt 只供重建最佳模型，不支援中斷續訓。
+5. 訓練成功後先檢查 history.json、curves.png、best.pt、val_probs.npy。只在獲准後提交可分享的結果摘要與曲線，禁止提交原始資料、逐張預測、權重、快取或本機日誌。T01 維持原本的正式成果門檻。
 
-共用流程腳本與原專案的編號腳本同在 scripts/，均禁止實作者擅改。未來新增訓練功能放在 src/chestxraylab/，新入口需另行整合。
+## 工程批次
+
+- 僅本專案依使用者決定採 GPT 訂閱。實作使用 `codex exec` 的 GPT-6.3-Astra，沿用 CLI 實作推理設定。驗收測試、規格檢查及 Review 使用 GPT-6.3-Astra low，另開唯讀、非持久工作階段。兩角色同屬 OpenAI，無跨家族獨立性，據實記錄。未啟用此專案例外時沿用跨家族限制。額度僅作提示，不能自動換供應商。
+- 指定票的模型用量、本機提交、驗收鎖定均須當次授權。工作區乾淨後用 `uv run --locked python scripts/autopilot.py T02 T03 --milestone Core` 這類明列票號的命令。除非另獲授權，禁用推送。Lite 也會自動提交，不能用於已鎖票。
+- 完整流程先驗基準與模型，再由 verifier 產生測試及空殼、盲寫與核規格。鎖定前每條要有實際執行的紅燈測試。通過規格檢查後才建立 `accept/Txx`。實作者不得更動 scripts/、prompts/、流程設定、基準證據、受保護檔案、驗收或既有測試。
+- 實作後依次做鎖定驗收、完整 tests/、跨票回歸與獨立工作階段 Review。一般失敗最多三輪，鎖定後規格問題直接停止該票及下游，保留 WIP 交由使用者決定。工具、登入、額度或逾時錯誤停止該批，排除後從原票狀態恢復。禁止重建或移動驗收標籤。
+- [工程紀錄](../reports/AI-Flow.md) 匯整既有成果與限制。開發中先分開實驗與純程式票；依賴正式結果的票必須列出「需要任務」或依賴已有結果的前置票。後續模型實驗須另行接上受管理任務，不能由實作者自行啟動。
