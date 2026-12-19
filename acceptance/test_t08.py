@@ -558,3 +558,136 @@ def test_c1_adjacent_float_peak_precision(dtype, base, layout, peak, wrong):
     heatmap = np.array([lower, higher], dtype=dtype)[np.array(layout)]
     _t08_assert_single(heatmap.copy(), [(*peak, 1, 1)], 1)
     _t08_assert_single(heatmap.copy(), [(*wrong, 1, 1)], 0)
+
+
+_T08_FULL_FRAME = (0, 0, 1024, 1024)
+_T08_MAP_POSITIONS = [(1, 0), (3, 0), (3, 1), (3, 2)]
+_T08_POSITION_IDS = ['single', 'first', 'middle', 'last']
+_T08_NONFINITE = [('nan', np.nan), ('positive-inf', np.inf), ('negative-inf', -np.inf)]
+
+
+def _t08_all_hit_scores(key_count):
+    if key_count == 1:
+        return {'Mass': {'hits': 1, 'count': 1, 'rate': 1.0}}
+    return {
+        'Mass': {'hits': 2, 'count': 2, 'rate': 1.0},
+        'Nodule': {'hits': 1, 'count': 1, 'rate': 1.0},
+    }
+
+
+@pytest.mark.parametrize(
+    ('key_count', 'position'), _T08_MAP_POSITIONS, ids=_T08_POSITION_IDS
+)
+@pytest.mark.parametrize(
+    ('invalid', 'valid'),
+    [
+        pytest.param(np.empty((0, 2)), np.ones((1, 2)), id='empty-rows'),
+        pytest.param(np.empty((2, 0)), np.ones((2, 1)), id='empty-columns'),
+        pytest.param(np.array(1.0), np.array([[1.0]]), id='scalar'),
+        pytest.param(np.array([1.0, 2.0]), np.array([[1.0, 2.0]]), id='one-dimensional'),
+        pytest.param(np.ones((1, 2, 3)), np.ones((2, 3)), id='three-dimensional'),
+        pytest.param(np.array([[1.0, np.nan]]), np.array([[1.0, 0.0]]), id='nan'),
+        pytest.param(np.array([[1.0, np.inf]]), np.array([[1.0, 0.0]]), id='positive-infinity'),
+        pytest.param(np.array([[1.0, -np.inf]]), np.array([[1.0, 0.0]]), id='negative-infinity'),
+        pytest.param(np.array([[1.0 + 2.0j]]), np.array([[1.0]]), id='complex'),
+        pytest.param(np.array([['invalid']]), np.array([[1.0]]), id='non-numeric'),
+        pytest.param([[1, 2], [3, 4]], np.array([[1, 2], [3, 4]]), id='nested-list'),
+    ],
+)
+def test_c3_invalid_required_heatmap_at_each_key(key_count, position, invalid, valid):
+    """驗收標準 3：十一種無效必要熱力圖在單鍵與多鍵首中末位置均須拒絕。"""
+    keys = _T08_KEYS[:key_count]
+    target = keys[position]
+    heatmaps = {key: valid.copy() for key in keys}
+    boxes = {key: [_T08_FULL_FRAME] for key in keys}
+    _assert_scores(pointing_game(heatmaps, boxes), _t08_all_hit_scores(key_count))
+
+    heatmaps = {key: valid.copy() for key in keys}
+    heatmaps[target] = invalid.copy() if isinstance(invalid, np.ndarray) else [
+        row.copy() for row in invalid
+    ]
+    boxes = {key: [_T08_FULL_FRAME] for key in keys}
+    with pytest.raises(ValueError):
+        pointing_game(heatmaps, boxes)
+
+
+@pytest.mark.parametrize(
+    ('key_count', 'position'), _T08_MAP_POSITIONS, ids=_T08_POSITION_IDS
+)
+@pytest.mark.parametrize(
+    'value', [pytest.param(value, id=name) for name, value in _T08_NONFINITE]
+)
+@pytest.mark.parametrize(
+    ('base', 'cell'),
+    [
+        pytest.param([[9.0, 0.0]], (0, 1), id='two-cells-last'),
+        pytest.param([[0.0, 9.0, 1.0]], (0, 0), id='first'),
+        pytest.param([[9.0, 0.0, 1.0]], (0, 1), id='middle'),
+        pytest.param([[9.0, 1.0, 0.0]], (0, 2), id='last'),
+        pytest.param(
+            [[9.0, 1.0, 2.0], [3.0, 0.0, 4.0], [5.0, 6.0, 7.0]],
+            (1, 1), id='interior-3x3',
+        ),
+    ],
+)
+def test_c3_nonfinite_cell_at_each_required_key(key_count, position, value, base, cell):
+    """驗收標準 3：必要熱力圖首中末格及三乘三內部含非有限值均須拒絕。"""
+    keys = _T08_KEYS[:key_count]
+    heatmaps = {key: np.array(base) for key in keys}
+    boxes = {key: [_T08_FULL_FRAME] for key in keys}
+    _assert_scores(pointing_game(heatmaps, boxes), _t08_all_hit_scores(key_count))
+
+    heatmaps = {key: np.array(base) for key in keys}
+    heatmaps[keys[position]][cell] = value
+    boxes = {key: [_T08_FULL_FRAME] for key in keys}
+    with pytest.raises(ValueError):
+        pointing_game(heatmaps, boxes)
+
+
+@pytest.mark.parametrize('key_position', [0, 2], ids=['first-key', 'last-key'])
+@pytest.mark.parametrize('length', _T08_LENGTHS)
+@pytest.mark.parametrize(
+    ('coordinate', 'value'),
+    [
+        pytest.param(index, value, id=f'{name}-{kind}')
+        for index, name in enumerate(('x', 'y', 'width', 'height'))
+        for kind, value in _T08_NONFINITE
+    ] + [
+        pytest.param(2, 0, id='zero-width'),
+        pytest.param(2, -1, id='negative-width'),
+        pytest.param(3, 0, id='zero-height'),
+        pytest.param(3, -1, id='negative-height'),
+    ],
+)
+def test_c3_invalid_box_positions_across_keys(key_position, length, coordinate, value):
+    """驗收標準 3：多鍵首末的任一框無效均須拒絕，即使先前已有框命中。"""
+    target = _T08_KEYS[key_position]
+    valid_box = (100, 100, 10, 10)
+    invalid_box = list(valid_box)
+    invalid_box[coordinate] = value
+    for position in range(length):
+        for hit_position in [None, *range(length)]:
+            if hit_position == position:
+                continue
+            candidates = [_T08_MISS] * length
+            candidates[position] = valid_box
+            if hit_position is not None:
+                candidates[hit_position] = _T08_HIT
+
+            heatmaps = {key: np.array([[1.0]]) for key in _T08_KEYS}
+            boxes = {key: [_T08_HIT] for key in _T08_KEYS}
+            boxes[target] = candidates.copy()
+            expected = {
+                'Mass': {'hits': 1, 'count': 2, 'rate': 0.5},
+                'Nodule': {'hits': 1, 'count': 1, 'rate': 1.0},
+            }
+            if hit_position is not None:
+                expected['Mass'] = {'hits': 2, 'count': 2, 'rate': 1.0}
+            _assert_scores(pointing_game(heatmaps, boxes), expected)
+
+            heatmaps = {key: np.array([[1.0]]) for key in _T08_KEYS}
+            boxes = {key: [_T08_HIT] for key in _T08_KEYS}
+            candidates[position] = tuple(invalid_box)
+            boxes[target] = candidates
+            with pytest.raises(ValueError):
+                pointing_game(heatmaps, boxes)
