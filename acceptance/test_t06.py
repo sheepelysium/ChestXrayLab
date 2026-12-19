@@ -279,6 +279,13 @@ def test_c3_unknown_requested_view():
         view_baseline(['PA', 'AP'], [[1, 0], [0, 1]], ['PA', 'LAT'])
 
 
+@pytest.mark.parametrize('views', [['pa'], ['ap'], ['PA', 'pa']])
+def test_c3_reject_lowercase_query_views(views):
+    """驗收標準 3：兩種拍攝方式均有訓練資料時，仍拒絕查詢中的小寫值。"""
+    with pytest.raises(ValueError):
+        view_baseline(['PA', 'AP'], [[1, 0], [0, 1]], views)
+
+
 @pytest.mark.parametrize(('trained', 'requested'), [('PA', 'AP'), ('AP', 'PA')])
 def test_c3_requested_view_absent_from_train(trained, requested):
     """驗收標準 3：查詢訓練集未出現的合法拍攝方式時拋出 ValueError。"""
@@ -1352,10 +1359,17 @@ def test_c4_one_real_draw_with_disjoint_patients(monkeypatch):
     ('drain', 'present', 'absent'),
     [(1, 'tube', 'no_tube'), (0, 'no_tube', 'tube')],
 )
-def test_c1_patient_ids_remain_distinct_by_exact_string(monkeypatch, drain, present, absent):
-    """驗收標準 1：病人數和重抽皆按字串原值，大小寫與兩端空白有別。"""
+@pytest.mark.parametrize(
+    'ids',
+    [
+        pytest.param(['A', 'a', ' A', 'A ', 'A'], id='case-and-spaces'),
+        pytest.param(['A', 'a', '01', '1', 'A'], id='leading-zero'),
+        pytest.param(['01', '1', '02', '2', '01'], id='numeric-strings'),
+    ],
+)
+def test_c1_patient_ids_remain_distinct_by_exact_string(monkeypatch, drain, present, absent, ids):
+    """驗收標準 1：病人數和重抽皆按字串原值，保留大小寫、兩端空白及前導零。"""
     monitor, consumed = _record_t06_patient_draws(monkeypatch)
-    ids = ['A', 'a', ' A', 'A ', 'A']
     result = tube_recall([0.9] * 5, [drain] * 5, ids.copy(), threshold=0.5, draws=2)
     _assert_t06_patient_draws(monitor, consumed, ids, [[0, 4, 3, 2, 1], [1, 3, 0, 4, 2]])
     _assert_group(

@@ -393,6 +393,10 @@ def _assert_unweighted_zero_logits(criterion, targets):
         ),
         pytest.param(torch.tensor(1), id='scalar'),
         pytest.param(torch.tensor([[[0, 1], [1, 0]]]), id='three-dimensional'),
+        # 沿第 0 軸每個位置都有正負樣本，避免常數欄檢查掩蓋維度錯誤。
+        pytest.param(
+            torch.tensor([[[0., 1.]], [[1., 0.]]]), id='three-dimensional-mixed-labels',
+        ),
     ],
 )
 def test_c3_reject_invalid_targets(build_loss, weighted, targets):

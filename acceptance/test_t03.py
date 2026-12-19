@@ -2654,6 +2654,19 @@ def _t03_immediate_contract(
             assert group['lr'] == expected[id(parameter)]
 
 
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize(('rank', 'alpha'), [(2, 2), (3, 5), (16, 32)])
+def test_c4_accept_positive_rank_and_alpha(model, strategy, rank, alpha):
+    """驗收標準 4：三種策略均接受非二次冪及高於預設的正整數設定。"""
+    options = dict(head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, rank=rank, alpha=alpha)
+    before = _t03_state_before(model)
+    optimizer = configure_strategy(model, strategy, **options)
+    _t03_immediate_contract(before, optimizer, model, strategy, **options)
+    if strategy == 'lora':
+        _backward(model)
+        _assert_gradients(model.head.parameters())
+
+
 def _t03_watch_temporary_behavior(model, monitor, events):
     """疊加監控方法與 hook 的暫時異動，保留既有監控並由 monitor 還原。"""
     from torch.utils.hooks import RemovableHandle
