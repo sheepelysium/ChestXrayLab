@@ -19,7 +19,7 @@ from torch import nn
 from torch.utils.data import DataLoader
 
 from chestxraylab.data import CLASSES, PROJECT_ROOT, REPORTS_DIR, SEED
-from chestxraylab.dataset import ChestXrayDataset, load_split_frame
+from chestxraylab.dataset import TUNING_SPLITS, ChestXrayDataset, load_split_frame
 from chestxraylab.metrics import macro_auroc, per_class_auroc
 from chestxraylab.models import DINOV2, build_linear_probe, load_normalization
 from chestxraylab.train_step import train_step
@@ -102,6 +102,8 @@ def seed_everything(seed: int) -> None:
 
 def make_loader(split: str, config: TrainConfig, mean, std) -> DataLoader:
     """建立某一組的 DataLoader；train 會洗牌並套用增強，其餘維持固定順序。"""
+    if split not in TUNING_SPLITS:
+        raise ValueError("訓練流程只允許 train 或 val")
     frame = load_split_frame(split)
     if config.limit is not None:
         frame = frame.head(config.limit)
@@ -113,7 +115,7 @@ def make_loader(split: str, config: TrainConfig, mean, std) -> DataLoader:
         dataset,
         batch_size=config.batch_size,
         shuffle=train,
-        drop_last=train,
+        drop_last=False,
         num_workers=config.workers,
         pin_memory=True,
         persistent_workers=config.workers > 0,
@@ -183,10 +185,28 @@ def fit(config: TrainConfig) -> dict:
     Returns:
         寫進 ``history.json`` 的內容。
     """
+    if config.seed != SEED:
+        raise ValueError("實驗種子須固定為 42")
+    if not config.name or Path(config.name).name != config.name or config.name == "..":
+        raise ValueError("無效的實驗名稱")
+    if config.limit is not None and (config.limit <= 0 or config.name == "linear_probe"):
+        raise ValueError("限制樣本的試跑須使用正整數與獨立的實驗名稱")
+    if min(config.batch_size, config.max_epochs, config.patience) < 1:
+        raise ValueError("batch_size、max_epochs 與 patience 須為正整數")
     seed_everything(config.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     use_amp = config.use_amp and device.type == "cuda"
     checkpoint_dir, run_dir = CHECKPOINT_DIR / config.name, RUNS_DIR / config.name
+    if any(
+        p.exists()
+        for p in (
+            checkpoint_dir / "best.pt",
+            checkpoint_dir / "val_probs.npy",
+            run_dir / "history.json",
+            run_dir / "curves.png",
+        )
+    ):
+        raise FileExistsError("已有實驗成果，拒絕覆寫")
     checkpoint_dir.mkdir(parents=True, exist_ok=True)
     run_dir.mkdir(parents=True, exist_ok=True)
 
@@ -213,8 +233,10 @@ def fit(config: TrainConfig) -> dict:
         for images, targets in train_loader:
             images = images.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
+            scale = scaler.get_scale()
             loss = train_step(model, images, targets, criterion, optimizer, scaler, use_amp=use_amp)
-            scheduler.step()
+            if scaler.get_scale() >= scale:
+                scheduler.step()
             running += loss * len(images)
             seen += len(images)
         train_seconds = time.perf_counter() - started
@@ -250,7 +272,7 @@ def fit(config: TrainConfig) -> dict:
         print(
             f"epoch {epoch:2d}  train_loss {running / seen:.4f}  val_loss {val_loss:.4f}  "
             f"val_macro_auroc {score:.4f}{'  *' if improved else ''}  "
-            f"{train_seconds:.0f}s  {peak:.1f} GB",
+            f"{train_seconds:.0f}s  {peak:.1f} GiB",
             flush=True,
         )
         if stopper.should_stop:
@@ -258,6 +280,11 @@ def fit(config: TrainConfig) -> dict:
 
     result = {
         "config": asdict(config),
+        "strategy": "linear_probe",
+        "loss": "bce",
+        "classes": CLASSES,
+        "normalization": {"mean": mean, "std": std},
+        "amp_enabled": use_amp,
         "device": torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu",
         "trainable_parameters": sum(p.numel() for p in params),
         "total_parameters": sum(p.numel() for p in model.parameters()),

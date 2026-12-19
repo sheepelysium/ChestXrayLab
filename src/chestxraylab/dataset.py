@@ -16,7 +16,7 @@ from PIL import Image
 from torch.utils.data import Dataset
 
 from chestxraylab.cache import CACHE_DIR
-from chestxraylab.data import CLASSES, IMAGE_COL, load_metadata
+from chestxraylab.data import CLASSES, IMAGE_COL, PATIENT_COL, load_metadata
 from chestxraylab.split import load_split
 
 TUNING_SPLITS: tuple[str, ...] = ("train", "val")
@@ -37,8 +37,11 @@ def load_split_frame(split: str) -> pd.DataFrame:
     if split not in (*TUNING_SPLITS, "test"):
         raise ValueError(f"未知的組別: {split}")
     table = load_split()
-    names = table.loc[table["split"] == split, IMAGE_COL]
-    frame = load_metadata().merge(names, on=IMAGE_COL)
+    keys = [IMAGE_COL, PATIENT_COL]
+    expected = table.loc[table["split"] == split, keys]
+    frame = load_metadata().merge(expected, on=keys, validate="one_to_one")
+    if len(frame) != len(expected):
+        raise ValueError(f"{split} 的中繼資料與鎖定的影像或病人不符")
     return frame.sort_values(IMAGE_COL).reset_index(drop=True)
 
 

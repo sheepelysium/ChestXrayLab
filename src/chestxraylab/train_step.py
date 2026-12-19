@@ -1,4 +1,4 @@
-"""單一步訓練：留給使用者實作的第一個函式（規格第 3.1 節，M2）。
+"""M2 單一步訓練與混合精度更新。
 
 訓練迴圈 ``chestxraylab.train.fit`` 每拿到一個 batch 就呼叫一次 ``train_step``。
 驗收方式：``uv run pytest tests/test_train_step.py`` 全部通過。
@@ -46,4 +46,10 @@ def train_step(
     Returns:
         這個 batch 的 loss，Python ``float``（更新參數之前算出來的那個值）。
     """
-    raise NotImplementedError("TODO(human): 實作 train_step")
+    optimizer.zero_grad(set_to_none=True)
+    with torch.autocast(device_type=images.device.type, enabled=use_amp):
+        loss = criterion(model(images), targets)
+    scaler.scale(loss).backward()
+    scaler.step(optimizer)
+    scaler.update()
+    return loss.item()
