@@ -706,3 +706,138 @@ def test_c4_swapped_groups_with_repeated_images_and_threshold_ties(
     _assert_estimate(result['difference'], difference)
     _assert_interval(result['interval'], interval)
     _assert_count(result['valid'], 5)
+
+
+@pytest.mark.parametrize(
+    ('drains', 'tube_recall_value', 'no_tube_recall_value', 'difference'),
+    [
+        ([1, 0], 1, 0, 1),
+        ([0, 1], 0, 1, -1),
+    ],
+    ids=['original-groups', 'swapped-groups'],
+)
+def test_c4_partial_overlap_counts_only_jointly_valid_draws(
+    monkeypatch, drains, tube_recall_value, no_tube_recall_value, difference,
+):
+    """驗收標準 4：兩組各有效三輪，僅兩輪共同有效，對調分組後差值反號。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    monitor.return_value = iter([
+        np.asarray([0, 0], dtype=np.intp),
+        np.asarray([0, 1], dtype=np.intp),
+        np.asarray([1, 1], dtype=np.intp),
+        np.asarray([1, 0], dtype=np.intp),
+    ])
+    result = tube_recall(
+        [0.9, 0.2], drains, ['P1', 'P2'], threshold=0.5, draws=4,
+    )
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['P1', 'P2']
+    _assert_count(kwargs['draws'], 4)
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=1, patients=1,
+        tp=tube_recall_value, fn=1 - tube_recall_value,
+        recall=tube_recall_value,
+        interval=[tube_recall_value, tube_recall_value], valid=3,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1,
+        tp=no_tube_recall_value, fn=1 - no_tube_recall_value,
+        recall=no_tube_recall_value,
+        interval=[no_tube_recall_value, no_tube_recall_value], valid=3,
+    )
+    _assert_estimate(result['difference'], difference)
+    _assert_count(result['valid'], 2)
+    _assert_interval(result['interval'], [difference, difference])
+
+
+@pytest.mark.parametrize(
+    ('drains', 'tube_expected', 'no_tube_expected', 'difference'),
+    [
+        (
+            [1, 1, 0],
+            (2, 2, 1, 1, 0.5, [0.5125, 0.9875], 2),
+            (1, 1, 0, 1, 0, [0, 0], 1),
+            0.5,
+        ),
+        (
+            [0, 0, 1],
+            (1, 1, 0, 1, 0, [0, 0], 1),
+            (2, 2, 1, 1, 0.5, [0.5125, 0.9875], 2),
+            -0.5,
+        ),
+    ],
+    ids=['tube-only-second-draw', 'no-tube-only-second-draw'],
+)
+def test_c4_single_group_draw_contributes_to_its_own_interval(
+    monkeypatch, drains, tube_expected, no_tube_expected, difference,
+):
+    """驗收標準 4：單組有效輪的極端召回率納入該組區間，差值只採共同有效輪。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    # 第一輪抽到 A、B，第二輪抽到 A、A。B 的兩張影像須一同納入。
+    # A 所在組的召回率依序為 0.5、1，線性內插得 0.5125、0.9875。
+    monitor.return_value = iter([
+        np.asarray([0, 1, 2], dtype=np.intp),
+        np.asarray([0, 0], dtype=np.intp),
+    ])
+    result = tube_recall(
+        [0.9, 0.1, 0.2], drains, ['A', 'B', 'B'], threshold=0.5, draws=2,
+    )
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['A', 'B', 'B']
+    _assert_count(kwargs['draws'], 2)
+    assert isinstance(result, dict)
+    for name, expected in (
+        ('tube', tube_expected), ('no_tube', no_tube_expected),
+    ):
+        images, patients, tp, fn, recall, interval, valid = expected
+        _assert_group(
+            result[name], images=images, patients=patients, tp=tp, fn=fn,
+            recall=recall, interval=interval, valid=valid,
+        )
+    _assert_estimate(result['difference'], difference)
+    _assert_count(result['valid'], 1)
+    _assert_interval(result['interval'], [difference, difference])
+
+
+def test_c4_four_patients_partial_draws_and_paired_percentiles(monkeypatch):
+    """驗收標準 4：四名病人的部分有效輪分別納入組內區間，差值逐輪配對後內插。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    # A、B 為有管組，C、D 為無管組，各組前者命中、後者未命中。
+    # 各輪的（有管召回率、無管召回率、差值）依序為
+    # (1, None, None)、(None, 0, None)、(0.5, 0.5, 0)、
+    # (2/3, 1, -1/3)、(0, 2/3, -2/3)。
+    monitor.return_value = iter([
+        np.asarray([0, 0, 0, 0], dtype=np.intp),
+        np.asarray([3, 3, 3, 3], dtype=np.intp),
+        np.asarray([0, 1, 2, 3], dtype=np.intp),
+        np.asarray([0, 0, 1, 2], dtype=np.intp),
+        np.asarray([1, 2, 2, 3], dtype=np.intp),
+    ])
+    result = tube_recall(
+        [0.9, 0.1, 0.8, 0.2], [1, 1, 0, 0], ['A', 'B', 'C', 'D'],
+        threshold=0.5, draws=5,
+    )
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['A', 'B', 'C', 'D']
+    _assert_count(kwargs['draws'], 5)
+    assert isinstance(result, dict)
+    # 兩組各自排序均為 [0, 0.5, 2/3, 1]，內插位置為 0.075、2.925。
+    _assert_group(
+        result['tube'], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[0.0375, 0.975], valid=4,
+    )
+    _assert_group(
+        result['no_tube'], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[0.0375, 0.975], valid=4,
+    )
+    # 共同有效差值排序為 [-2/3, -1/3, 0]，內插位置為 0.05、1.95。
+    _assert_estimate(result['difference'], 0)
+    _assert_count(result['valid'], 3)
+    _assert_interval(result['interval'], [-0.65, -1 / 60])
