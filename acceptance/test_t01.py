@@ -1,6 +1,8 @@
 import base64
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import unquote
@@ -28,6 +30,7 @@ NUMERIC_FIELDS = (
     'val_images', 'best_epoch', 'best_val_macro_auroc',
     *(f'history.0.{field}' for field in EPOCH_FIELDS),
     *(f'history.1.{field}' for field in EPOCH_FIELDS),
+    *(f'history.2.{field}' for field in EPOCH_FIELDS),
 )
 THREE_ROWS = (
     (1, 0.59, 0.63, 0.73, 120.5, 3.2),
@@ -84,11 +87,21 @@ def _prepare(tmp_path, data, curves=True):
 def _write_report(run, output):
     forbidden = {
         ('chestxraylab.train', 'fit'),
+        ('chestxraylab.train', 'evaluate'),
         ('chestxraylab.train_step', 'train_step'),
+        ('chestxraylab.evaluation', 'summarize'),
         ('scripts.jobs', 'launch'),
+        ('scripts.jobs', 'start'),
     }
     calls = []
     previous = sys.getprofile()
+
+    def deny(module, name):
+        calls.append((module, name))
+        pytest.fail(f'產生報告期間不得啟動外部程序、訓練或官方 test 評估：{module}.{name}')
+
+    def deny_process(*args, **kwargs):
+        deny('process', 'launch')
 
     def guard(frame, event, arg):
         if event == 'call':
@@ -105,24 +118,47 @@ def _write_report(run, output):
                     loader = local.get('loader')
                     dataset = getattr(loader, 'dataset', None)
                     blocked = blocked or getattr(dataset, 'split', None) == 'test'
-            if module == 'subprocess' and name == '__init__' and 'args' in local:
-                command = str(local['args']).lower()
-                blocked = blocked or bool(re.search(
-                    r'jobs\.py.*(?:start|launch)|06[^\s]*train|train\.py|evaluate[^\s]*test|--split[\s=\x27,\x22]+test',
-                    command,
-                ))
+            if module == 'subprocess' and name in ('__init__', '_execute_child') and 'args' in local:
+                blocked = True
+            if module == 'multiprocessing.process' and name == 'start':
+                blocked = True
             if blocked:
-                calls.append((module, name))
-                pytest.fail(f'產生報告期間不得啟動訓練或官方 test 評估：{module}.{name}')
+                deny(module, name)
+        elif event == 'c_call':
+            module = getattr(arg, '__module__', '')
+            name = getattr(arg, '__name__', '')
+            if module in ('nt', 'posix', '_winapi', '_posixsubprocess') and (
+                name in ('system', 'startfile', 'CreateProcess', 'fork', 'fork_exec', 'forkpty')
+                or name.startswith(('spawn', 'exec', 'posix_spawn'))
+            ):
+                deny(module, name)
         if previous is not None:
             previous(frame, event, arg)
 
-    sys.setprofile(guard)
-    try:
-        write_report(run, output)
-    finally:
-        sys.setprofile(previous)
-        assert not calls, f'禁止的訓練或官方 test 評估呼叫：{calls}'
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(subprocess.Popen, '__init__', deny_process)
+        for name in (
+            'system', 'popen', 'startfile', 'fork', 'forkpty', 'posix_spawn',
+            'posix_spawnp', 'spawnl', 'spawnle', 'spawnlp', 'spawnlpe',
+            'spawnv', 'spawnve', 'spawnvp', 'spawnvpe', 'execl', 'execle',
+            'execlp', 'execlpe', 'execv', 'execve', 'execvp', 'execvpe',
+        ):
+            if hasattr(os, name):
+                patch.setattr(os, name, deny_process)
+        for module, name in forbidden:
+            loaded = sys.modules.get(module)
+            if loaded is not None and hasattr(loaded, name):
+                patch.setattr(loaded, name, deny_process)
+        sys.setprofile(guard)
+        try:
+            write_report(run, output)
+        finally:
+            sys.setprofile(previous)
+            assert not calls, f'禁止的外部程序、訓練或官方 test 評估呼叫：{calls}'
+
+
+def _visible(raw):
+    return re.sub(r'<!--.*?(?:-->|\Z)', '', raw, flags=re.DOTALL)
 
 
 def _report(tmp_path, data):
@@ -131,16 +167,23 @@ def _report(tmp_path, data):
     assert output.is_file()
     text = output.read_text(encoding='utf-8')
     assert isinstance(text, str) and text.strip()
-    return text
+    visible = _visible(text)
+    assert visible.strip(), '報告必須有可見內容'
+    return visible
 
 
 def _plain(text):
+    text = _visible(text).replace('−', '-').replace('－', '-')
     text = re.sub(r'(?<=\d),(?=\d{3}(?:\D|$))', '', text)
     return re.sub(r'[`*_]', ' ', text).lower()
 
 
+NUMBER = r'[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?'
+NUMBER_TOKEN = rf'(?<![\d.+-]){NUMBER}(?!\d)'
+
+
 def _numbers(text):
-    return [float(v) for v in re.findall(r'(?<![\d.])\d+(?:\.\d+)?(?!\d)', text)]
+    return [float(v) for v in re.findall(NUMBER_TOKEN, text)]
 
 
 def _field(data, path):
@@ -194,8 +237,12 @@ def _pairs(text):
                 pairs.append((cells[0], cells[1]))
     for line in text.splitlines():
         for part in re.split(r'[，,；;。|]', line):
-            for match in re.finditer(r'([^\d\n]+?)\s*[:：=]?\s*(\d+(?:\.\d+)?)', part):
-                pairs.append((match[1].strip(), match[2]))
+            start = 0
+            for match in re.finditer(NUMBER_TOKEN, part):
+                label = part[start:match.start()].strip()
+                if label:
+                    pairs.append((label, match[0]))
+                start = match.end()
     return pairs
 
 
@@ -234,33 +281,78 @@ def _assert_summary(text, trainable, total):
 
 def _assert_best(text, epoch, score):
     lines = text.splitlines()
-    best_lines = [line for line in lines if re.search(r'最佳|最好|best', line)]
+    marker = r'最佳|最好|\bbest\b'
+    epoch_label = r'\bepoch\b|輪次|輪數|第\s*$|輪'
+    score_label = r'auroc|分數|得分|\bscore\b'
+    best_lines = [line for line in lines if re.search(marker, line)]
     assert best_lines, '應明確標示最佳結果'
     best_numbers = _numbers('\n'.join(best_lines))
     if not best_numbers:
         for i, line in enumerate(lines):
-            if re.search(r'最佳|最好|best', line):
+            if re.search(marker, line):
                 best_numbers.extend(_numbers('\n'.join(lines[i + 1:i + 4])))
     assert epoch in best_numbers
     assert score in best_numbers
-    candidates = list(best_lines)
+    values = {'epoch': [], 'score': []}
+
+    def record(label, value):
+        epoch_matches = list(re.finditer(epoch_label, label))
+        score_matches = list(re.finditer(score_label, label))
+        if not epoch_matches and not score_matches:
+            return
+        is_epoch = bool(epoch_matches) and (
+            not score_matches or epoch_matches[-1].start() > score_matches[-1].start()
+        )
+        key = 'epoch' if is_epoch else 'score'
+        numbers = _numbers(value)
+        assert len(numbers) == 1, f'最佳結果欄位應對應單一數值：{label} {value}'
+        values[key].append(numbers[0])
+
+    table_lines = set()
     for labels, rows in _tables(text):
-        for _, cells in rows:
-            candidates.extend(
-                f'{label} {value}' for label, value in zip(labels, cells, strict=True)
-                if re.search(r'最佳|最好|best', label)
-            )
+        if not rows:
+            continue
+        first = rows[0][0] - 2
+        table_lines.update((first, first + 1))
+        nearby = next((line for line in reversed(lines[:first]) if line.strip()), '')
+        best_table = bool(re.search(marker, nearby) and not _numbers(nearby))
+        for pos, cells in rows:
+            table_lines.add(pos)
+            for label, value in zip(labels, cells, strict=True):
+                if re.search(marker, label) or best_table:
+                    if _numbers(value):
+                        record(label, value)
+            if len(cells) == 2 and (re.search(marker, cells[0]) or best_table):
+                if _numbers(cells[1]):
+                    record(cells[0], cells[1])
+    remaining = 0
     for i, line in enumerate(lines):
-        if re.search(r'最佳|最好|best', line) and not _numbers(line):
-            candidates.extend(lines[i + 1:i + 4])
-    assert any(
-        epoch in _numbers(line) and re.search(r'epoch|輪|最佳|最好|best', line)
-        for line in candidates
-    )
-    assert any(
-        score in _numbers(line) and re.search(r'auroc|分數|最佳|最好|best', line)
-        for line in candidates
-    )
+        if i in table_lines:
+            remaining = 0
+            continue
+        marked = bool(re.search(marker, line))
+        if marked and not _numbers(line):
+            remaining = 3
+            continue
+        if not marked and not remaining:
+            continue
+        if not marked and re.match(r'^\s*#{1,6}\s+', line):
+            remaining = 0
+            continue
+        if remaining:
+            remaining -= 1
+        start = 0
+        for match in re.finditer(NUMBER_TOKEN, line):
+            label = line[start:match.start()]
+            tail = line[match.end():]
+            if re.match(r'\s*輪', tail) and not re.search(score_label, label):
+                label += ' 輪次'
+            record(label, match[0])
+            start = match.end()
+    assert values['epoch'], '缺少明確對應最佳 epoch 的數值'
+    assert values['score'], '缺少明確對應最佳 val macro AUROC 的數值'
+    assert all(value == epoch for value in values['epoch']), f'最佳輪次錯置或矛盾：{values}'
+    assert all(value == score for value in values['score']), f'最佳分數錯置或矛盾：{values}'
 
 
 @pytest.mark.parametrize(
@@ -337,56 +429,82 @@ def _check_metric(index, label, value, expected):
 
 
 def _epoch_positions(text, expected):
+    lines = text.splitlines()
+    records = []
+    table_lines = set()
     for labels, rows in _tables(text):
         indices = [_metric_index(label) for label in labels]
         if not all(indices.count(i) == 1 for i in range(6)):
             continue
-        positions = []
+        if rows:
+            first = rows[0][0] - 2
+            table_lines.update((first, first + 1))
         for pos, cells in rows:
-            if len(positions) == len(expected):
-                break
-            row = expected[len(positions)]
-            if all(
-                _check_metric(i, labels[indices.index(i)], cells[indices.index(i)], row[i])
+            table_lines.add(pos)
+            fields = {
+                i: [(labels[indices.index(i)], cells[indices.index(i)])]
                 for i in range(6)
-            ):
-                positions.append(pos)
-        if len(positions) == len(expected):
-            return positions
-    lines = text.splitlines()
-    epoch_pattern = r'\bepoch\s*[:：=#]?\s*(\d+)\b|第\s*(\d+)\s*輪|輪次\s*[:：=]?\s*(\d+)'
+            }
+            records.append((pos, fields))
+    epoch_pattern = (
+        r'\bepoch\s*[:：=#]?\s*([+-]?\d+)(?![\d.])'
+        r'|第\s*([+-]?\d+)\s*輪|輪次\s*[:：=]?\s*([+-]?\d+)(?![\d.])'
+    )
     starts = []
     for pos, line in enumerate(lines):
-        if re.search(r'最佳|最好|best', line):
+        if pos in table_lines or re.search(r'最佳|最好|best', line):
             continue
-        matches = list(re.finditer(epoch_pattern, line))
-        if len(matches) == 1:
-            number = int(next(group for group in matches[0].groups() if group is not None))
-            starts.append((pos, number, matches[0].end()))
-    positions = []
-    for index, (pos, number, end) in enumerate(starts):
-        if len(positions) == len(expected):
-            break
-        row = expected[len(positions)]
-        if number != row[0]:
-            continue
-        stop = starts[index + 1][0] if index + 1 < len(starts) else len(lines)
-        block = '\n'.join([lines[pos][end:], *lines[pos + 1:stop]])
-        found = set()
+        for match in re.finditer(epoch_pattern, line):
+            number = next(group for group in match.groups() if group is not None)
+            starts.append((pos, number, match.start(), match.end()))
+    for index, (pos, number, _, end) in enumerate(starts):
+        stop, limit = len(lines), 0
+        if index + 1 < len(starts):
+            stop, _, limit, _ = starts[index + 1]
+        if stop == pos:
+            block = lines[pos][end:limit]
+        else:
+            parts = [lines[pos][end:]]
+            for at in range(pos + 1, stop):
+                if at in table_lines or re.search(r'最佳|最好|best', lines[at]):
+                    break
+                parts.append(lines[at])
+            else:
+                if stop < len(lines):
+                    parts.append(lines[stop][:limit])
+            block = '\n'.join(parts)
+        fields = {0: [('epoch', number)]}
         for part in re.split(r'[\n，,；;|。]', block):
-            for match in re.finditer(r'([^\d]+?)(\d+(?:\.\d+)?)(\s*(?:gib|秒|seconds?|secs?|s)\b)?', part):
-                label, value, unit = match.groups()
+            start = 0
+            for match in re.finditer(NUMBER_TOKEN, part):
+                label = part[start:match.start()]
+                unit = re.match(r'\s*(?:gib|秒|seconds?|secs?|s)(?![a-z])', part[match.end():])
+                suffix = unit[0] if unit else ''
                 field = _metric_index(label)
                 if field is not None and field != 0:
-                    if _check_metric(field, label, value + (unit or ''), row[field]):
-                        found.add(field)
-        if found == set(range(1, 6)):
-            positions.append(pos)
-    return positions
+                    fields.setdefault(field, []).append((label, match[0] + suffix))
+                start = match.end() + len(suffix)
+        records.append((pos, fields))
+    records.sort(key=lambda item: item[0])
+    assert len(records) == len(expected), '逐輪紀錄不得缺漏、重複或多出虛構輪次'
+    actual_epochs = []
+    for (_, fields), row in zip(records, expected, strict=True):
+        assert set(fields) == set(range(6)), f'第 {row[0]} 輪缺少必要指標'
+        epoch_numbers = _numbers(fields[0][0][1])
+        assert len(epoch_numbers) == 1, '每筆紀錄須有唯一輪次'
+        actual_epochs.append(epoch_numbers[0])
+        for i in range(6):
+            for label, value in fields[i]:
+                assert _check_metric(i, label, value, row[i]), (
+                    f'第 {row[0]} 輪的 {EPOCH_FIELDS[i]} 數值或單位不符：{label} {value}'
+                )
+    assert actual_epochs == [row[0] for row in expected], '逐輪紀錄的輪次與順序不符'
+    assert len(set(actual_epochs)) == len(actual_epochs), '同一輪不得重複列出'
+    return [pos for pos, _ in records]
 
 
 def _curve_links(raw):
-    visible = re.sub(r'<!--.*?-->', '', raw, flags=re.DOTALL)
+    visible = _visible(raw)
     visible = re.sub(r'(?ms)^\s*```[^\n]*\n.*?^\s*```\s*$', '', visible)
     visible = re.sub(r'`[^`\n]*`', '', visible)
     definition = re.compile(r'^ {0,3}\[([^\]\n]+)\]:\s*<?([^>\s]+)>?[^\n]*$', re.MULTILINE)
@@ -422,7 +540,9 @@ def test_c2_epoch_metrics_and_relative_curve(tmp_path, count, nested):
     _write_report(run, output)
     raw = output.read_text(encoding='utf-8')
     assert isinstance(raw, str) and raw.strip()
-    text = _plain(raw)
+    visible = _visible(raw)
+    assert visible.strip(), '報告必須有可見內容'
+    text = _plain(visible)
     assert re.search(r'epoch|輪', text)
     assert re.search(r'train|訓練', text)
     assert re.search(r'val|驗證', text)
@@ -434,6 +554,11 @@ def test_c2_epoch_metrics_and_relative_curve(tmp_path, count, nested):
         (1, 0.48, 0.53, 0.65, 123.5, 4.25),
         (2, 0.36, 0.41, 0.71, 117.5, 5.75),
     ][:count]
+    if count == 1:
+        assert 'facebook/dinov2-base' in text
+        _assert_summary(text, 10766, 86591234)
+        _assert_best(text, 1, 0.65)
+        assert '非醫療用途' in visible
     if count == 3:
         expected = list(THREE_ROWS)
         _assert_best(text, 2, 0.84)
@@ -515,12 +640,12 @@ def _assert_reason(message, field, category):
     [
         *ROOT_FIELDS,
         *(f'config.{key}' for key in CONFIG_FIELDS),
-        *(f'history.{index}.{key}' for index in (0, 1) for key in EPOCH_FIELDS),
+        *(f'history.{index}.{key}' for index in (0, 1, 2) for key in EPOCH_FIELDS),
     ],
 )
 def test_c3_missing_required_field(tmp_path, path):
     '''驗收標準 3：缺少任一必要欄位時提示原因並保留舊報告。'''
-    data = _history()
+    data = _three_history() if path.startswith('history.2.') else _history()
     parent, key = _field(data, path)
     del parent[key]
     message = _reject(tmp_path, data)
@@ -532,7 +657,7 @@ def test_c3_missing_required_field(tmp_path, path):
 @pytest.mark.parametrize('value', [float('nan'), float('inf'), float('-inf')])
 def test_c3_nonfinite_numbers(tmp_path, path, value):
     '''驗收標準 3：必要數字出現 NaN 或正負無窮大時提示原因並保留舊報告。'''
-    data = _history()
+    data = _three_history() if path.startswith('history.2.') else _history()
     parent, key = _field(data, path)
     parent[key] = value
     message = _reject(tmp_path, data)
@@ -588,6 +713,26 @@ def test_c3_invalid_run(tmp_path, path, value, reason):
     _assert_reason(message, key, categories[key])
 
 
+BEST_OBJECT = r'最佳|最好|best[ _-]*(?:epoch|val|macro|auroc|score|result)|\bbest\b|auroc|宣告(?:的)?(?:分數|輪次)|記載(?:的)?(?:分數|輪次)'
+MAXIMUM_REASON = r'最高|最大|峰值|maximum|highest|argmax|\bmax\b'
+FIRST_REASON = r'首輪|第一輪|首次|第一次|最早|最先|首個|首度|第一個|first|earliest|最小(?:的)?(?:輪次|epoch)'
+
+
+def _assert_maximum_reason(message, expected_score):
+    expected = re.escape(str(expected_score))
+    reason = rf'{MAXIMUM_REASON}|(?:應為|應是|須為|expected|應取|正確(?:值)?為)\s*[:：=]?\s*{expected}(?!\d)'
+    _assert_reason(message, BEST_OBJECT, reason)
+    assert any(
+        re.search(BEST_OBJECT, part)
+        and re.search(reason, part)
+        and re.search(
+            r'不符|不一致|矛盾|非|不是|並非|未達|低於|不等|應|須|必須|錯誤|錯置|不得|無效|不正確|未取|未選|未採|不為|未使用|!=|≠|mismatch|inconsistent|invalid|incorrect|expected|must|not|should|differs|lower|instead',
+            part,
+        )
+        for part in re.split(r'[。；;\n]', message)
+    ), f'應說明宣告的最佳結果與最高分不符：{message}'
+
+
 def test_c3_consistent_but_not_maximum(tmp_path):
     '''驗收標準 3：即使輪次與分數彼此吻合，仍須拒絕非最高分的最佳紀錄。'''
     data = _history()
@@ -596,6 +741,7 @@ def test_c3_consistent_but_not_maximum(tmp_path):
     message = _reject(tmp_path, data)
     assert re.search(r'最佳|best|最高|最大|auroc|不符|一致|矛盾', message)
     _assert_reason(message, r'最佳|best|最高|最大|auroc', MISMATCH)
+    _assert_maximum_reason(message, 0.71)
 
 
 @pytest.mark.parametrize(('epoch', 'score'), [(1, 0.73), (3, 0.79)])
@@ -606,6 +752,7 @@ def test_c3_wrong_neighbor_of_middle_maximum(tmp_path, epoch, score):
     data['best_val_macro_auroc'] = score
     message = _reject(tmp_path, data)
     _assert_reason(message, r'最佳|best|最高|最大|auroc', MISMATCH)
+    _assert_maximum_reason(message, 0.84)
 
 
 def test_c3_later_tied_epoch(tmp_path):
@@ -615,6 +762,13 @@ def test_c3_later_tied_epoch(tmp_path):
     message = _reject(tmp_path, data)
     assert re.search(r'最佳|best|同分|首輪|epoch|輪|不符|一致|矛盾', message)
     _assert_reason(message, r'最佳|best|epoch|輪次|同分|首輪', MISMATCH)
+    _assert_reason(message, rf'{BEST_OBJECT}|epoch|輪次|同分|平手|並列|ties?|tied', FIRST_REASON)
+    assert any(
+        re.search(rf'{BEST_OBJECT}|同分|平手|並列|ties?|tied|{MAXIMUM_REASON}', part)
+        and re.search(FIRST_REASON, part)
+        and re.search(r'應|須|取|選|採|保留|優先|不符|不一致|未|錯|不得|必須|first\s+(?:maximum|highest|occurrence)|must|should|expected|use|choose|select|keep|not|mismatch|earliest\s+epoch', part)
+        for part in re.split(r'[。；;\n]', message)
+    ), f'同分時應說明最佳結果須採首次最高分：{message}'
 
 
 def test_c3_missing_curve(tmp_path):
@@ -638,6 +792,80 @@ def test_c3_distinct_failure_reasons(tmp_path):
     assert len(set(messages)) == len(messages), '缺欄位與非有限數字的原因應能辨識問題欄位和類別'
 
 
+def _assert_no_test_sections(plain, test_label, metric):
+    headings = []
+    paragraph = []
+    pending_test = False
+    validation = r'\bval(?:idation)?\b|驗證集|驗證結果|驗證指標|驗證成績|訓練集|\btrain(?:ing)?\b'
+    score_number = r'(?<![a-z\d.])[+-]?(?:\d+(?:\.\d+)?|\.\d+)\s*[%％]?'
+    standalone = rf'\s*(?:[-+>]\s*)?(?:{test_label}|測試)(?:\s*(?:成績|指標|結果|metrics?|scores?|results?))?\s*[:：]?\s*'
+
+    def check(parts, inherited):
+        if not parts:
+            return
+        content = '\n'.join(parts)
+        local_test = bool(re.search(test_label, content))
+        if not inherited and not local_test:
+            return
+        if not inherited and re.search(validation, content) and not any(
+            re.fullmatch(standalone, line) for line in parts
+        ):
+            for index, line in enumerate(parts):
+                if re.search(test_label, line) and not re.search(validation, line):
+                    following = []
+                    for candidate in parts[index:]:
+                        if re.search(validation, candidate):
+                            break
+                        following.append(candidate)
+                    check(following, True)
+            return
+        for match in re.finditer(metric, content):
+            suffix = content[match.end():]
+            prefix = content[:match.start()]
+            assert not re.search(rf'^[\s:：=|()（）,，/\-]*{score_number}', suffix), (
+                f'test 段落不得列出成績：{content}'
+            )
+            assert not re.search(rf'{score_number}[\s:：=|()（）,，/\-]*$', prefix), (
+                f'test 段落不得列出成績：{content}'
+            )
+        if inherited and re.search(metric, content):
+            without_metric = re.sub(metric, '', content)
+            assert not re.search(score_number, without_metric), f'test 段落不得列出成績：{content}'
+        if inherited:
+            for line in parts:
+                assert not re.fullmatch(rf'\s*(?:[-+>]\s*)?{score_number}\s*', line), (
+                    f'test 段落不得列出分數：{line}'
+                )
+
+    for line in [*plain.splitlines(), '']:
+        heading = re.match(r'^\s*(#{1,6})\s+(.+?)\s*#*\s*$', line)
+        if heading or not line.strip():
+            inherited = pending_test or any(active for _, active in headings)
+            check(paragraph, inherited)
+            if paragraph:
+                pending_test = bool(re.fullmatch(standalone, paragraph[-1]))
+            paragraph = []
+            if heading:
+                level = len(heading[1])
+                while headings and headings[-1][0] >= level:
+                    headings.pop()
+                title = heading[2]
+                active = bool(re.search(test_label, title) or re.fullmatch(standalone, title))
+                headings.append((level, active))
+                pending_test = False
+                check([title], active)
+            continue
+        if re.fullmatch(standalone, line):
+            check(paragraph, pending_test or any(active for _, active in headings))
+            paragraph = []
+            pending_test = True
+        elif re.search(validation, line) and not re.search(test_label, line) and pending_test:
+            check(paragraph, True)
+            paragraph = []
+            pending_test = False
+        paragraph.append(line)
+
+
 def test_c4_nonmedical_validation_only(tmp_path):
     '''驗收標準 4：標記非醫療用途，不列出 test 成績或臨床推論。'''
     data = _history()
@@ -653,9 +881,14 @@ def test_c4_nonmedical_validation_only(tmp_path):
     data['diagnosis'] = '影像顯示患者罹患氣胸'
     data['recommendation'] = '建議病人接受治療'
     data['history'][0]['test_macro_auroc'] = 0.9462
+    data['diagnostic_result'] = '診斷結果：肺炎'
+    data['clinical_assessment'] = '疑似肺炎，建議進一步檢查'
+    data['clinical_findings'] = '右上肺野疑似結節，建議安排胸部電腦斷層'
+    data['history'][1]['clinical_inference'] = '左側疑似氣胸，請儘速複查'
     text = _report(tmp_path, data)
     assert '非醫療用途' in text
     plain = _plain(text)
+    assert '非醫療用途' in plain
     assert 0.9347 not in _numbers(plain)
     assert '此模型可直接診斷肺炎' not in plain
     assert not re.search(
@@ -669,20 +902,34 @@ def test_c4_nonmedical_validation_only(tmp_path):
         plain,
     )
     for value in (0.9347, 0.8263, 0.9186, 0.8724, 0.9638, 0.8972, 0.9561, 0.8843, 0.9462):
-        for digits in (3, 4, 5, 6):
+        for digits in (2, 3, 4, 5, 6):
             assert float(f'{value:.{digits}f}') not in _numbers(plain)
         for digits in (0, 1, 2, 3, 4):
             percentage = re.escape(f'{value * 100:.{digits}f}')
             assert not re.search(rf'(?<![\d.]){percentage}\s*[%％]', plain)
     for key in ('clinical_conclusion', 'diagnosis', 'recommendation'):
         assert data[key] not in plain
+    for key in ('diagnostic_result', 'clinical_assessment', 'clinical_findings'):
+        assert data[key] not in plain
+    assert data['history'][1]['clinical_inference'] not in plain
     assert not re.search(
         r'(?:模型|影像|結果)(?:判定|判斷為|診斷為|顯示|證實)(?:患有|罹患|為)?(?:肺炎|氣胸|肺部疾病|陽性)'
         r'|(?:應|須|建議|請)(?:立即|儘速|盡快)?(?:就醫|接受治療|服藥|住院)',
         plain,
     )
+    clinical = re.sub(r'[\s|#>]+', '', plain)
+    disease = r'(?:肺炎|氣胸|肺部?結節|結節|肺部疾病|肺部感染|肺水腫|肺塌陷|肺不張|肺癌|腫塊|肋膜積水|胸腔積液|陽性|pneumonia|pneumothorax|nodule)'
+    assert not re.search(
+        rf'(?:診斷結果|診斷結論|初步診斷|臨床診斷|臨床推論|診斷意見|判讀結果|診斷為|確診為|diagnosis|diagnosticresult)[:：=為是]*[^。；;]{{0,18}}{disease}'
+        rf'|(?:疑似|疑為|疑有|懷疑|可能患有|可能為|考慮為|高度懷疑|不能排除|不排除|提示|符合|suspected|likely)[^。；;]{{0,16}}{disease}'
+        rf'|{disease}(?:可能性高|可能性大|呈陽性|機率高|已確診|確診|疑慮|待排除)'
+        r'|(?:建議|請|應|須|需要|宜)(?:患者|病人)?(?:立即|儘速|盡快|進一步|定期|安排|接受|進行|至醫院|回院){0,4}(?:檢查|複查|追蹤檢查|回診|轉診|就診|就醫|胸部電腦斷層|電腦斷層|胸部ct|治療|服藥)'
+        r'|右上肺野(?:疑似|可見|發現|有)?(?:肺部?)?結節|左側(?:疑似|可見|發現|有)?氣胸',
+        clinical,
+    ), '報告不得轉述診斷結果、疑似疾病或臨床檢查建議'
     test_label = r'\btest\b|官方測試|測試集|測試資料|測試成績|測試結果|測試指標|測試分數'
     metric = r'auroc|auprc|\bauc\b|accuracy|precision|recall|sensitivity|specificity|\bf1\b|準確率|精確率|召回率|敏感度|特異度|分數|成績'
+    _assert_no_test_sections(plain, test_label, metric)
     for line in plain.splitlines():
         if re.search(test_label, line) and re.search(metric, line):
             assert not re.search(r'(?<![a-z])\d+(?:\.\d+)?\s*[%％]?', line), f'報告列出 test 成績：{line}'
