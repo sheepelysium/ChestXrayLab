@@ -1126,3 +1126,166 @@ def test_c4_default_draws_real_disjoint_two_patients(monkeypatch):
     _assert_interval(result['interval'], [1, 1])
     assert isinstance(result['auroc_reason'], str)
     assert '無陰性' in result['auroc_reason']
+
+
+@pytest.mark.parametrize('threshold', [0, 0.5, 1])
+@pytest.mark.parametrize('options', [{}, {'draws': 1}, {'draws': 5}])
+def test_c5_empty_inputs_return_empty_groups_without_sampling(
+    monkeypatch, threshold, options,
+):
+    """驗收標準 5：三個輸入全空且閾值合法時回報完整空群統計，不重抽病人。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    result = tube_recall([], [], [], threshold=threshold, **options)
+    monitor.assert_not_called()
+    assert isinstance(result, dict)
+    for name in ('tube', 'no_tube'):
+        _assert_group(
+            result[name], images=0, patients=0, tp=0, fn=0,
+            recall=None, interval=[None, None], valid=0,
+        )
+    _assert_count(result['unannotated'], 0)
+    _assert_count(result['valid'], 0)
+    assert result['difference'] is None
+    _assert_interval(result['interval'], [None, None])
+    assert isinstance(result['auroc_reason'], str)
+    assert '無陰性' in result['auroc_reason']
+
+
+@pytest.mark.parametrize(
+    'threshold', [-0.01, 1.01, float('nan'), float('inf'), -float('inf')],
+)
+def test_c5_empty_inputs_reject_invalid_threshold(monkeypatch, threshold):
+    """驗收標準 5：三個輸入全空時仍須拒絕越界或非有限閾值，且不重抽。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    with pytest.raises(ValueError):
+        tube_recall([], [], [], threshold=threshold, draws=5)
+    monitor.assert_not_called()
+
+
+@pytest.mark.parametrize('draws', [0, -1, 1.5, 1.0, True, False, '5', None])
+def test_c5_empty_inputs_reject_invalid_draws(monkeypatch, draws):
+    """驗收標準 5：三個輸入全空時仍須依 T05 驗證正整數重抽次數，且不重抽。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    with pytest.raises(ValueError):
+        tube_recall([], [], [], threshold=0.5, draws=draws)
+    monitor.assert_not_called()
+
+
+def test_c5_default_draws_both_groups_always_valid(monkeypatch):
+    """驗收標準 5：省略 draws 時共同重抽 2000 次，兩組及差值皆有 2000 輪有效。"""
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall(
+        [0.8, 0.2, 0.5], [1, 1, 0], ['P', 'P', 'P'], threshold=0.5,
+    )
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['P', 'P', 'P']
+    _assert_count(kwargs.get('draws', 2000), 2000)
+    assert consumed == [[0, 1, 2]] * 2000
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=2, patients=1, tp=1, fn=1,
+        recall=0.5, interval=[0.5, 0.5], valid=2000,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1, tp=1, fn=0,
+        recall=1, interval=[1, 1], valid=2000,
+    )
+    _assert_count(result['unannotated'], 0)
+    _assert_count(result['valid'], 2000)
+    _assert_estimate(result['difference'], -0.5)
+    _assert_interval(result['interval'], [-0.5, -0.5])
+
+
+@pytest.mark.parametrize('columns', [1, 2, 14])
+@pytest.mark.parametrize('train_views', [['PA'], ['AP'], ['PA', 'AP', 'PA']])
+def test_c5_empty_view_query_preserves_training_columns(columns, train_views):
+    """驗收標準 5：合法訓練資料搭配空查詢時，保留 1、2 或 14 欄的二維陣列形狀。"""
+    train_targets = [
+        [(row + column) % 2 for column in range(columns)]
+        for row in range(len(train_views))
+    ]
+    result = view_baseline(train_views, train_targets, [])
+    assert isinstance(result, np.ndarray)
+    assert result.ndim == 2
+    assert result.shape == (0, columns)
+    assert result.size == 0
+    np.testing.assert_array_equal(result, np.empty((0, columns)))
+
+
+@pytest.mark.parametrize(
+    ('train_views', 'train_targets'),
+    [
+        ([], []),
+        ([], np.empty((0, 1))),
+        ([], np.empty((0, 2))),
+        ([], np.empty((0, 14))),
+        ([], np.empty((0, 0))),
+        (['PA'], [[]]),
+        (['PA', 'AP'], np.empty((2, 0))),
+    ],
+    ids=[
+        'empty-lists', 'zero-rows-one-column', 'zero-rows-two-columns',
+        'zero-rows-fourteen-columns', 'zero-rows-zero-columns',
+        'one-row-zero-columns', 'two-rows-zero-columns',
+    ],
+)
+def test_c5_empty_view_query_rejects_empty_training_matrix(
+    train_views, train_targets,
+):
+    """驗收標準 5：空查詢仍禁止空訓練集、零列或零欄訓練矩陣。"""
+    with pytest.raises(ValueError):
+        view_baseline(train_views, train_targets, [])
+
+
+@pytest.mark.parametrize(
+    ('train_views', 'train_targets'),
+    [
+        (['PA', 'AP'], [[1, 0]]),
+        (['PA'], [[1, 0], [0, 1]]),
+        ([], [[1, 0]]),
+        (['AP'], np.empty((0, 2))),
+    ],
+    ids=['extra-view', 'extra-target', 'no-training-views', 'no-training-targets'],
+)
+def test_c5_empty_view_query_rejects_misaligned_training_rows(
+    train_views, train_targets,
+):
+    """驗收標準 5：空查詢仍須驗證訓練拍攝方式與標籤列數雙向對齊。"""
+    with pytest.raises(ValueError):
+        view_baseline(train_views, train_targets, [])
+
+
+@pytest.mark.parametrize(
+    'train_views',
+    [['LAT', 'AP'], ['PA', 'LAT'], ['PA', 'pa'], ['AP', 'UNKNOWN']],
+)
+def test_c5_empty_view_query_rejects_invalid_training_views(train_views):
+    """驗收標準 5：空查詢仍須逐列拒絕 PA、AP 以外的訓練拍攝方式。"""
+    with pytest.raises(ValueError):
+        view_baseline(train_views, [[1, 0], [0, 1]], [])
+
+
+@pytest.mark.parametrize(
+    'train_targets',
+    [
+        [1, 0],
+        [[[1, 0]], [[0, 1]]],
+        [[1, -1], [0, 1]],
+        [[1, 0], [2, 1]],
+        [[1, 0], [0, 0.5]],
+        [[1, 0], [0, float('nan')]],
+        [[float('inf'), 0], [0, 1]],
+        [[1, 0], [-float('inf'), 1]],
+    ],
+    ids=[
+        'one-dimensional', 'three-dimensional', 'negative-label',
+        'above-one', 'fractional-label', 'nan', 'positive-infinity',
+        'negative-infinity',
+    ],
+)
+def test_c5_empty_view_query_rejects_invalid_training_targets(train_targets):
+    """驗收標準 5：空查詢仍須先驗證訓練標籤為二維有限的 0/1 矩陣。"""
+    with pytest.raises(ValueError):
+        view_baseline(['PA', 'AP'], train_targets, [])
