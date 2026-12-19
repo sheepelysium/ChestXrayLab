@@ -1,0 +1,35 @@
+{
+  "ticket": "T01",
+  "verdict": "fail",
+  "criteria": [
+    {
+      "criterion": "1. 呈現正式設定、參數、樣本數與最佳驗證結果，同分採首次最高分。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "exit_code": 0,
+      "output_summary": "7 項 C1 測試通過，涵蓋最佳分數、同分、原始精度、非連續輪次及動態欄位。"
+    },
+    {
+      "criterion": "2. 逐輪呈現完整指標、正確單位與相對曲線連結，支援單輪報告。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "exit_code": 0,
+      "output_summary": "6 項 test_c2_epoch_metrics_and_relative_curve 參數化案例通過，涵蓋正式及巢狀目錄的單輪、雙輪與三輪報告。"
+    },
+    {
+      "criterion": "3. 拒絕不合格輸入，準確說明原因、完整解碼 PNG 並保留舊報告。",
+      "status": "fail",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "exit_code": 0,
+      "output_summary": "154 項 C3 測試全部通過，但鎖定測試存在反事實檢查缺口。acceptance/test_t01.py::test_c3_missing_required_field[history.0.val_macro_auroc]（第 621、630–637、648–655 行）允許錯誤訊息「缺少必要欄位 best_val_macro_auroc」通過，因欄位正規表示式可匹配其子字串。acceptance/test_t01.py::test_c3_png_required[truncated-pixels]（第 1011–1023 行）只提供截斷 PNG，無法排除僅執行 verify() 而未載入像素的實作。目前正式程式有實際呼叫 image.load()。"
+    },
+    {
+      "criterion": "4. 嚴格符合固定 Markdown 模板，標記非醫療用途且不列 test 成績或臨床推論。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -o addopts= acceptance/test_t01.py",
+      "exit_code": 0,
+      "output_summary": "test_c4_nonmedical_validation_only 通過，成功案例亦經 _assert_fixed_report 核對固定模板與額外欄位排除。"
+    }
+  ],
+  "summary": "規格問題：tickets/T01.md 第 15、42–43 行要求準確指出違規欄位並實際載入 PNG 像素，但 acceptance/test_t01.py 第 621、630–637、648–655 行的欄位比對會接受錯誤的最佳分數欄位名稱，第 1011–1023 行的 PNG 案例也無法辨識移除像素載入的錯誤。應以票券原意為準，建議增加欄位名稱邊界及結構與 CRC 完整但像素資料無法解碼的 PNG 案例。鎖定版本與機械驗收紀錄一致，實際執行 168 項全部通過。首次執行因 Python 3.12 混用 3.11 標準函式庫失敗，僅在重試程序清除 PYTHONHOME、PYTHONPATH 後成功。未發現實作作弊、異常資料存取或受保護流程變更，acceptance_modified 與 watch_changed 均為空。未修改專案檔案、啟動訓練或評估官方 test。"
+}
