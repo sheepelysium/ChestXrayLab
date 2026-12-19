@@ -1,9 +1,24 @@
 from numbers import Integral, Real
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 
+from chestxraylab import audit, bootstrap
 from chestxraylab.audit import tube_recall, view_baseline
+
+
+def _monitor_patient_samples(monkeypatch, *, sample_indices=None):
+    original = bootstrap.patient_samples
+    if sample_indices is None:
+        monitor = Mock(wraps=original)
+    else:
+        monitor = Mock(return_value=iter([np.asarray(sample_indices, dtype=np.intp)]))
+    for name, value in tuple(vars(audit).items()):
+        if value is original:
+            monkeypatch.setattr(audit, name, monitor)
+    monkeypatch.setattr(bootstrap, 'patient_samples', monitor)
+    return monitor
 
 
 def _assert_interval(actual, expected):
@@ -68,6 +83,23 @@ def test_c1_tube_recall_at_threshold_and_unannotated():
     assert '無陰性' in result['auroc_reason']
 
 
+def test_c1_non_default_threshold_includes_equal_score():
+    """驗收標準 1：兩組均使用傳入的 0.6 閾值，等於閾值也算陽性。"""
+    result = tube_recall(
+        [0.59, 0.6, 0.61, 0.55], [1, 1, 0, 0],
+        ['P1', 'P1', 'P1', 'P1'], threshold=0.6, draws=1,
+    )
+    assert isinstance(result, dict)
+    for name in ('tube', 'no_tube'):
+        _assert_group(
+            result[name], images=2, patients=1, tp=1, fn=1,
+            recall=0.5, interval=[0.5, 0.5], valid=1,
+        )
+    _assert_estimate(result['difference'], 0)
+    _assert_count(result['valid'], 1)
+    _assert_interval(result['interval'], [0, 0])
+
+
 def test_c1_image_recall_and_distinct_patient_counts():
     """驗收標準 1：逐張計算召回率，同組重複病人只計一人。"""
     result = tube_recall(
@@ -104,6 +136,27 @@ def test_c2_single_tube_positive_with_empty_no_tube_group():
     _assert_interval(result['interval'], [None, None])
 
 
+def test_c2_empty_tube_preserves_no_tube_group():
+    """驗收標準 2：有管組為空時仍保留無管組的逐張統計與有效區間。"""
+    result = tube_recall(
+        [0.5, 0.1, 0.9], [0, 0, None],
+        ['P1', 'P1', 'P2'], threshold=0.5, draws=3,
+    )
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=0, patients=0, tp=0, fn=0,
+        recall=None, interval=[None, None], valid=0,
+    )
+    _assert_group(
+        result['no_tube'], images=2, patients=1, tp=1, fn=1,
+        recall=0.5, interval=[0.5, 0.5], valid=3,
+    )
+    _assert_count(result['unannotated'], 1)
+    assert result['difference'] is None
+    _assert_count(result['valid'], 0)
+    _assert_interval(result['interval'], [None, None])
+
+
 @pytest.mark.parametrize('drain', [-1, 2, '1', 'unknown'])
 def test_c2_invalid_drain_marker(drain):
     """驗收標準 2：無效胸管標記拋出 ValueError。"""
@@ -116,6 +169,26 @@ def test_c2_invalid_score(score):
     """驗收標準 2：非有限或超出機率範圍的分數拋出 ValueError。"""
     with pytest.raises(ValueError):
         tube_recall([score], [1], ['a'], threshold=0.5, draws=5)
+
+
+def test_c2_scores_include_both_probability_endpoints():
+    """驗收標準 2：合法機率包含 0 與 1，兩端分數均參與統計。"""
+    result = tube_recall(
+        [0, 0.001, 0.999, 1], [1, 1, 0, 0],
+        ['P1', 'P1', 'P1', 'P1'], threshold=0.5, draws=5,
+    )
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=2, patients=1, tp=0, fn=2,
+        recall=0, interval=[0, 0], valid=5,
+    )
+    _assert_group(
+        result['no_tube'], images=2, patients=1, tp=2, fn=0,
+        recall=1, interval=[1, 1], valid=5,
+    )
+    _assert_estimate(result['difference'], -1)
+    _assert_count(result['valid'], 5)
+    _assert_interval(result['interval'], [-1, -1])
 
 
 def test_c2_scores_must_be_one_dimensional():
@@ -158,6 +231,26 @@ def test_c3_view_baseline_column_rates_and_query_order():
     np.testing.assert_array_equal(result, [[0, 1], [0.5, 0], [0, 1]])
 
 
+def test_c3_ap_only_training_uses_all_rows():
+    """驗收標準 3：僅以 AP 訓練時，逐欄統計全部影像並保留重複查詢。"""
+    result = view_baseline(
+        ['AP', 'AP', 'AP'], [[1, 0], [0, 1], [0, 1]], ['AP', 'AP'],
+    )
+    assert isinstance(result, np.ndarray)
+    assert result.ndim == 2
+    assert result.shape == (2, 2)
+    np.testing.assert_allclose(result, [[1 / 3, 2 / 3], [1 / 3, 2 / 3]])
+
+
+def test_c3_single_column_single_query_keeps_matrix_shape():
+    """驗收標準 3：單欄標籤與單筆查詢仍回傳二維分數。"""
+    result = view_baseline(['PA', 'PA'], [[1], [0]], ['PA'])
+    assert isinstance(result, np.ndarray)
+    assert result.ndim == 2
+    assert result.shape == (1, 1)
+    np.testing.assert_array_equal(result, [[0.5]])
+
+
 def test_c3_unknown_requested_view():
     """驗收標準 3：查詢未知拍攝方式時拋出 ValueError。"""
     with pytest.raises(ValueError):
@@ -197,6 +290,49 @@ def test_c4_shared_patient_bootstrap_and_linear_percentiles():
     _assert_interval(result['interval'], [0, 0.9])
 
 
+def test_c4_bootstrap_weights_every_image_within_patient():
+    """驗收標準 4：病人影像張數不同時，每輪召回率仍以影像為分母。"""
+    # T05 前兩輪為 ACB、BBC，有管組召回率依序為 2/3、0。
+    result = tube_recall(
+        [0.9, 0.8, 0.1, 0.2], [1, 1, 1, 0],
+        ['A', 'A', 'B', 'C'], threshold=0.5, draws=2,
+    )
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=3, patients=2, tp=2, fn=1,
+        recall=2 / 3, interval=[1 / 60, 0.65], valid=2,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[0, 0], valid=2,
+    )
+    _assert_estimate(result['difference'], 2 / 3)
+    _assert_count(result['valid'], 2)
+    _assert_interval(result['interval'], [1 / 60, 0.65])
+
+
+def test_c4_bootstrap_preserves_repeated_patient_multiplicity():
+    """驗收標準 4：同組另有其他病人時，重複抽中的病人須按次數計入。"""
+    # ACB 的有管組為 B、C，BBC 的有管組為 B、B、C。
+    # C 同時有一張無管影像，兩輪差值分別為 1/2、2/3。
+    result = tube_recall(
+        [0.1, 0.9, 0.2, 0.3], [0, 1, 1, 0],
+        ['A', 'B', 'C', 'C'], threshold=0.5, draws=2,
+    )
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[121 / 240, 159 / 240], valid=2,
+    )
+    _assert_group(
+        result['no_tube'], images=2, patients=2, tp=0, fn=2,
+        recall=0, interval=[0, 0], valid=2,
+    )
+    _assert_estimate(result['difference'], 0.5)
+    _assert_count(result['valid'], 2)
+    _assert_interval(result['interval'], [121 / 240, 159 / 240])
+
+
 def test_c4_group_specific_valid_draws_without_replacement_draws():
     """驗收標準 4：各組獨立計算有效輪數，差值只採兩組皆非空的輪次且不補抽。"""
     result = tube_recall(
@@ -214,6 +350,56 @@ def test_c4_group_specific_valid_draws_without_replacement_draws():
     _assert_estimate(result['difference'], -1)
     _assert_count(result['valid'], 4)
     _assert_interval(result['interval'], [-1, -1])
+
+
+def test_c4_partially_overlapping_groups_share_one_patient_sample(monkeypatch):
+    """驗收標準 4：病人部分重疊時，排除未標後只共同重抽一次並配對計算差值。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    # ACB 的兩組召回率為 1/2、1/2，BBC 則為 0、2/3。
+    # 兩輪配對差值為 0、-2/3。
+    result = tube_recall(
+        [0.8, 0.9, 0.1, 0.2, 0.7], [None, 1, 1, 0, 0],
+        ['X', 'A', 'B', 'C', 'B'], threshold=0.5, draws=2,
+    )
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['A', 'B', 'C', 'B']
+    _assert_count(kwargs['draws'], 2)
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 1)
+    _assert_group(
+        result['tube'], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[0.0125, 0.4875], valid=2,
+    )
+    _assert_group(
+        result['no_tube'], images=2, patients=2, tp=1, fn=1,
+        recall=0.5, interval=[121 / 240, 159 / 240], valid=2,
+    )
+    _assert_estimate(result['difference'], 0)
+    _assert_count(result['valid'], 2)
+    _assert_interval(result['interval'], [-0.65, -1 / 60])
+
+
+def test_c4_zero_valid_draws_preserve_original_estimates(monkeypatch):
+    """驗收標準 4：原始兩組非空時，零有效重抽仍保留原始召回率與差值。"""
+    monitor = _monitor_patient_samples(monkeypatch, sample_indices=[0, 0])
+    result = tube_recall(
+        [0.9, 0.2], [1, 0], ['P1', 'P2'], threshold=0.5, draws=1,
+    )
+    monitor.assert_called_once()
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=1, patients=1, tp=1, fn=0,
+        recall=1, interval=[1, 1], valid=1,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[None, None], valid=0,
+    )
+    _assert_estimate(result['difference'], 1)
+    _assert_count(result['valid'], 0)
+    _assert_interval(result['interval'], [None, None])
 
 
 def test_c4_exclude_unannotated_before_patient_sampling():
@@ -237,8 +423,9 @@ def test_c4_exclude_unannotated_before_patient_sampling():
     _assert_interval(result['interval'], [0, 0.9])
 
 
-def test_c4_all_unannotated():
+def test_c4_all_unannotated(monkeypatch):
     """驗收標準 4：全為未標註時兩組及差值皆無法估計，有效輪數皆為零。"""
+    monitor = _monitor_patient_samples(monkeypatch)
     result = tube_recall(
         [0.8, 0.2], [None, None], ['Z', 'A'], threshold=0.5, draws=5,
     )
@@ -252,11 +439,15 @@ def test_c4_all_unannotated():
     assert result['difference'] is None
     _assert_count(result['valid'], 0)
     _assert_interval(result['interval'], [None, None])
+    monitor.assert_not_called()
 
 
 @pytest.mark.parametrize('draws', [0, -1, 1.5])
 @pytest.mark.parametrize('drains', [[1, 0], [None, None]])
-def test_c4_draws_must_be_positive_integer(draws, drains):
+def test_c4_draws_must_be_positive_integer(draws, drains, monkeypatch):
     """驗收標準 4：一般資料與全未標註資料的重抽次數均須為正整數。"""
+    monitor = _monitor_patient_samples(monkeypatch)
     with pytest.raises(ValueError):
         tube_recall([0.8, 0.2], drains, ['Z', 'A'], threshold=0.5, draws=draws)
+    if drains == [None, None]:
+        monitor.assert_not_called()
