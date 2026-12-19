@@ -13,6 +13,11 @@
 - [逐類與 macro 指標](src/chestxraylab/evaluation.py) 以 average precision 表示 AUPRC，並列盛行率。val 與 test 的 AUPRC 不可直接比較。驗證集逐類選擇能達到 0.80 sensitivity 的最高觀察閾值，同分全納入，記下實際 sensitivity 和 specificity。呼叫端只傳入 val 選閾值。
 - [病人 bootstrap](src/chestxraylab/bootstrap.py) 固定種子 42，採 2,000 次有放回整群抽樣，保留同病人的所有影像。比較版本時先核對影像與欄位同序，再以同一組樣本計算差異的 95% 百分位區間。每類報有效輪數，如重抽某欄僅單一標籤，該欄與該輪 macro 無效。
 - [M6 輔助名單](reports/M6_manifest.md) 已事前定案，官方 25,596 張為主，另取同一次推論的 25,584 張作輔助分析。胸管分群只涵蓋氣胸陽性，以固定 val 閾值的 recall 和病人配對重抽的差異區間報告。這些是評估規則，尚無正式 test 成績。
+- [熱力圖計分](src/chestxraylab/localization.py) 接收已對齊完整原圖的各類熱力圖和 1024 × 1024 座標框。每張影像每類只計一次，最亮網格中心落入任一同類框即命中。左上邊界包含、右下邊界排除，完全越界仍保留分母。已通過合成驗收，尚未產生或分析正式熱力圖。
+
+## 工程進度
+
+[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 報告等候正式機成果。加權 BCE、三種微調策略、胸管統計與獨立拍攝方式基線仍待鎖定前審查通過，後續共用訓練流程依賴前兩項。正式實驗、模型比較及最終 test 皆未執行。詳見[驗收紀錄與待處理項目](reports/AI-Flow.md#本次合計)。
 
 ## 資料
 
