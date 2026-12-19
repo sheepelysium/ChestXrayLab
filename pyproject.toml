@@ -1,12 +1,13 @@
 [project]
 name = "chestxraylab"
 version = "0.1.0"
-description = "NIH ChestX-ray14 微調與評測實驗（作品集與學習用，非醫療用途）"
+description = "NIH ChestX-ray14 微調與評測實驗（作品集與 AI-Flow 驗證，非醫療用途）"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "matplotlib>=3.8",
     "numpy>=2.0",
     "pandas>=2.2",
+    "peft>=0.17",
     "pillow>=10.0",
     "scikit-learn>=1.4",
     "torch>=2.14",
