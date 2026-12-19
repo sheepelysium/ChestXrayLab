@@ -12,7 +12,7 @@ from chestxraylab.models import ChestXrayClassifier
 
 HEAD_LR = 0.001
 BACKBONE_LR = 0.0001
-LEARNING_RATES = [(HEAD_LR, BACKBONE_LR), (0.002, 0.0003)]
+LEARNING_RATES = [(HEAD_LR, BACKBONE_LR), (0.002, 0.0003), (0.001, 1e-6), (2e-6, 1e-6)]
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def test_c1_linear_probe_freezes_backbone_and_updates_only_head(
 
 @pytest.mark.parametrize(
     ('head_lr', 'backbone_lr'),
-    LEARNING_RATES + [(0.001, 0.000001), (0.001, 0.000999), (0.000002, 0.000001)],
+    LEARNING_RATES + [(0.001, 0.000999)],
 )
 def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     model, head_lr, backbone_lr
@@ -143,9 +143,11 @@ def test_c2_full_trains_every_parameter_with_distinct_learning_rates(
     expected = {id(p): head_lr for p in head}
     expected.update({id(p): backbone_lr for p in model.backbone.parameters()})
 
+    initial_mode = model.training
     optimizer = configure_strategy(
         model, 'full', head_lr=head_lr, backbone_lr=backbone_lr
     )
+    assert all(m.training is initial_mode for m in model.modules())
 
     assert all(p.requires_grad for p in model.parameters())
     _assert_trainable(model, expected)
@@ -1779,3 +1781,161 @@ def test_c4_unknown_names_complete_archive(model, monkeypatch, populated):
                 case = deepcopy(model)
                 case.train(training)
                 _t03_check_archive(case, monkeypatch, strategy, populated, **options)
+
+
+def _t03_original_weight_snapshot(module):
+    return [
+        (owner, name, parameter, parameter.detach().clone())
+        for owner in module.modules()
+        for name, parameter in owner.named_parameters(recurse=False)
+    ]
+
+
+def _t03_assert_original_weights(module, snapshot, extra=()):
+    owners = {id(owner) for owner in module.modules()}
+    expected = {id(parameter) for _, _, parameter, _ in snapshot}
+    assert expected.isdisjoint({id(parameter) for parameter in extra})
+    expected.update(id(parameter) for parameter in extra)
+    assert {id(parameter) for parameter in module.parameters()} == expected
+    for owner, name, parameter, value in snapshot:
+        assert id(owner) in owners, name
+        assert owner.get_parameter(name) is parameter, name
+        torch.testing.assert_close(parameter.detach(), value, rtol=0, atol=0)
+
+
+def _t03_check_preserved_weights(model, strategy, training, options):
+    model.train(training)
+    backbone = model.backbone
+    original_backbone = _t03_original_weight_snapshot(backbone)
+    original_head = _t03_original_weight_snapshot(model.head)
+    assert original_backbone and original_head
+    sites = _t03_projection_sites(model) if strategy == 'lora' else ()
+    optimizer = configure_strategy(
+        model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
+    )
+    initial_adapters = None
+    for after_train in (False, True):
+        if after_train:
+            model.train()
+        mode = True if after_train else training
+        adapters = ()
+        if strategy == 'lora':
+            layers, adapters = _t03_verify_projection_sites(
+                model, backbone, sites, options.get('rank', 8), options.get('alpha', 16)
+            )
+            if initial_adapters is None:
+                initial_adapters = adapters
+            assert tuple(map(id, adapters)) == tuple(map(id, initial_adapters))
+            for layer in layers:
+                key = next(iter(layer.lora_A))
+                assert layer.scaling[key] == options.get('alpha', 16) / options.get('rank', 8)
+        else:
+            assert model.backbone is backbone
+        _t03_assert_original_weights(model.backbone, original_backbone, adapters)
+        _t03_assert_original_weights(model.head, original_head)
+        _t03_assert_original_weights(model, original_backbone + original_head, adapters)
+        if strategy == 'linear_probe':
+            assert all(not module.training for module in model.backbone.modules())
+            if after_train:
+                assert model.training
+                assert all(module.training for module in model.head.modules())
+        else:
+            assert all(module.training is mode for module in model.modules())
+        expected = {id(p): HEAD_LR for _, _, p, _ in original_head}
+        expected.update({id(p): HEAD_LR for p in adapters})
+        if strategy == 'full':
+            expected.update({id(p): BACKBONE_LR for _, _, p, _ in original_backbone})
+        _assert_trainable(model, expected)
+        _assert_optimizer(optimizer, expected)
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
+def test_c1_linear_probe_preserves_original_backbone_and_weights(model, training):
+    """驗收標準 1：設定及再次 train 後保留原始骨幹、參數身分與全部權重。"""
+    _t03_check_preserved_weights(model, 'linear_probe', training, {})
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
+def test_c2_full_preserves_original_backbone_and_weights(model, training):
+    """驗收標準 2：全參數解凍及再次 train 後維持原始骨幹與各參數權重。"""
+    _t03_check_preserved_weights(model, 'full', training, {})
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
+@pytest.mark.parametrize('options', [{}, {'rank': 2, 'alpha': 4}], ids=['defaults', 'rank-2-alpha-4'])
+def test_c3_lora_preserves_original_weights_and_scaling(model, training, options):
+    """驗收標準 3：掛載及再次 train 後保留原參數與權重，核對實際縮放倍率。"""
+    _t03_check_preserved_weights(model, 'lora', training, options)
+
+
+def _t03_asymmetric_tensor(reference, offset, amplitude):
+    index = torch.arange(
+        reference.numel(), dtype=reference.dtype, device=reference.device
+    ).reshape_as(reference)
+    values = ((index * 37 + offset * 19) % 101 - 49.5) / 50.0
+    return values * amplitude
+
+
+def _t03_check_isolated_lora_paths(model, options):
+    model.eval()
+    backbone = model.backbone
+    sites = _t03_projection_sites(model)
+    original = tuple(backbone.parameters())
+    head = tuple(model.head.parameters())
+    rank = options.get('rank', 8)
+    alpha = options.get('alpha', 16)
+    optimizer = configure_strategy(
+        model, 'lora', head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
+    )
+    assert all(not module.training for module in model.modules())
+    layers, adapters = _t03_verify_projection_sites(model, backbone, sites, rank, alpha)
+    expected = {id(p): HEAD_LR for p in (*head, *adapters)}
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+    branches = []
+    for (path, _, name, _), layer in zip(sites, layers):
+        key = next(iter(layer.lora_A))
+        assert layer.scaling[key] == alpha / rank, (path, name)
+        branches.append((path, name, layer.lora_A[key].weight, layer.lora_B[key].weight))
+    assert len(branches) == 2 * backbone.config.num_hidden_layers
+    pixels = _t03_asymmetric_tensor(torch.empty(2, 3, 28, 28), 42, 1.0)
+    with torch.no_grad():
+        for _, _, a, b in branches:
+            a.zero_()
+            b.zero_()
+        baseline = model(pixels).detach().clone()
+    assert isinstance(baseline, torch.Tensor)
+    assert torch.isfinite(baseline).all()
+    for index, (path, name, a, b) in enumerate(branches):
+        with torch.no_grad():
+            a.copy_(_t03_asymmetric_tensor(a, 42 + 2 * index, 0.17))
+            b.copy_(_t03_asymmetric_tensor(b, 43 + 2 * index, 0.13))
+        model.zero_grad(set_to_none=True)
+        logits = model(pixels)
+        assert isinstance(logits, torch.Tensor)
+        assert logits.shape == baseline.shape
+        assert torch.isfinite(logits).all(), (path, name)
+        assert torch.any(logits.detach() != baseline), (path, name)
+        coefficients = _t03_asymmetric_tensor(logits, 73 + index, 1.0)
+        (logits * coefficients).sum().backward()
+        _assert_gradients(head)
+        _assert_gradients((a, b))
+        for label, parameter in (('A', a), ('B', b)):
+            assert torch.isfinite(parameter.grad).all(), (path, name, label)
+            assert torch.count_nonzero(parameter.grad).item() > 0, (path, name, label)
+        assert all(parameter.grad is None for parameter in original)
+        with torch.no_grad():
+            a.zero_()
+            b.zero_()
+            restored = model(pixels)
+        torch.testing.assert_close(restored, baseline, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize('model', [1, 2], indirect=True)
+@pytest.mark.parametrize('options', [{}, {'rank': 2, 'alpha': 4}], ids=['defaults', 'rank-2-alpha-4'])
+def test_c3_lora_each_projection_changes_logits_and_has_effective_gradients(model, options):
+    """驗收標準 3：逐一啟用各層 q/v 低秩分支，確認分類輸出改變且 A/B 均收到非零梯度。"""
+    _t03_check_isolated_lora_paths(model, options)
