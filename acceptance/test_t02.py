@@ -109,6 +109,46 @@ def test_c2_mean_loss_and_backward(weighted, expected_gradient):
     assert torch.equal(targets, original)
 
 
+def test_c2_unweighted_nonzero_logits():
+    """驗收標準 2：無權重模式直接使用正負非零 logits 計算標準平均 BCE。"""
+    targets = torch.tensor([[1.0, 0.0], [0.0, 1.0]], dtype=torch.float32)
+    original = targets.clone()
+    logits = torch.tensor([[2.0, -2.0], [-2.0, 2.0]], dtype=torch.float32)
+
+    criterion = build_loss(targets, weighted=False)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.pos_weight is None
+
+    loss = criterion(logits, targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.item() == pytest.approx(math.log1p(math.exp(-2.0)))
+    _assert_targets_unchanged(targets, original)
+
+
+def test_c2_weighted_nonzero_logits():
+    """驗收標準 2：加權模式直接使用非零 logits，按正類權重計算平均 BCE。"""
+    targets = torch.tensor([[1.0], [0.0], [0.0]], dtype=torch.float32)
+    original = targets.clone()
+    logits = torch.tensor([[2.0], [0.0], [0.0]], dtype=torch.float32)
+
+    criterion = build_loss(targets, weighted=True)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+
+    loss = criterion(logits, targets)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    expected = (2.0 * math.log1p(math.exp(-2.0)) + 2.0 * math.log(2.0)) / 3.0
+    assert loss.item() == pytest.approx(expected)
+    _assert_targets_unchanged(targets, original)
+
+
 def _assert_targets_unchanged(targets, original):
     assert targets.shape == original.shape
     assert targets.dtype == original.dtype
@@ -124,11 +164,19 @@ def _assert_targets_unchanged(targets, original):
         pytest.param(torch.empty((2, 0)), id='empty-columns'),
         pytest.param(torch.tensor([0, 1]), id='one-dimensional'),
         pytest.param(torch.tensor([[0, 1], [1, 0], [2, 1]]), id='non-binary-two'),
+        pytest.param(
+            torch.tensor([[0], [1], [2], [0]]),
+            id='non-binary-two-interior-sum',
+        ),
         pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('nan'), 1.0]]), id='nan'),
         pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('inf'), 1.0]]), id='positive-infinity'),
         pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [float('-inf'), 1.0]]), id='negative-infinity'),
         pytest.param(torch.tensor([[0.0, 1.0], [1.0, 0.0], [0.5, 1.0]]), id='non-binary-fraction'),
         pytest.param(torch.tensor([[0, 1], [1, 0], [-1, 1]]), id='non-binary-negative'),
+        pytest.param(
+            torch.tensor([[0], [1], [-1], [1]]),
+            id='non-binary-negative-interior-sum',
+        ),
         pytest.param(torch.tensor(1), id='scalar'),
         pytest.param(torch.tensor([[[0, 1], [1, 0]]]), id='three-dimensional'),
     ],
