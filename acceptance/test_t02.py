@@ -1,4 +1,7 @@
 import _io
+import _sqlite3
+import sqlite3
+import sqlite3.dbapi2
 import builtins
 import importlib
 import io
@@ -41,6 +44,7 @@ def build_loss(monkeypatch):
         (os, 'read'),
         (sys.modules[os.name], 'open'),
         (sys.modules[os.name], 'read'),
+        *[(mod, name) for mod in (sqlite3, sqlite3.dbapi2, _sqlite3) for name in ('connect', 'Connection')],
         (Path, 'open'),
         (Path, 'read_text'),
         (Path, 'read_bytes'),
@@ -192,7 +196,7 @@ def build_loss(monkeypatch):
             vars(chestxraylab)['losses'] = previous_attribute
 
 
-@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32, torch.float64])
 @pytest.mark.parametrize(
     ('values', 'expected_weights', 'device'),
     [
@@ -903,6 +907,19 @@ def test_c3_reject_invalid_label_at_every_position(build_loss, weighted, invalid
         [[(row + col) % 2 for col in range(14)] for row in range(6)],
         dtype=dtype,
     )
+    before = baseline.clone()
+    valid = build_loss(baseline, weighted=weighted)
+    _assert_targets_unchanged(baseline, before)
+    assert isinstance(valid, torch.nn.BCEWithLogitsLoss)
+    assert valid.reduction == 'mean'
+    assert valid.weight is None
+    if weighted:
+        assert valid.pos_weight.shape == (14,)
+        assert valid.pos_weight.is_floating_point()
+        assert valid.pos_weight.device == baseline.device
+        torch.testing.assert_close(valid.pos_weight, torch.ones_like(valid.pos_weight))
+    else:
+        assert valid.pos_weight is None
     for row in range(baseline.shape[0]):
         targets = baseline.clone()
         targets[row, column] = invalid
@@ -946,6 +963,7 @@ def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, inv
     entries.extend([
         (os, 'open'), (os, 'fdopen'), (os, 'read'),
         (sys.modules[os.name], 'open'), (sys.modules[os.name], 'read'),
+        *[(mod, name) for mod in (sqlite3, sqlite3.dbapi2, _sqlite3) for name in ('connect', 'Connection')],
     ])
     entries.extend(
         (cls, 'step') for cls in vars(torch.optim).values()
@@ -1040,3 +1058,62 @@ def test_c4_native_open_recorded_after_factory_catches_guard(build_loss, monkeyp
     assert entry in blocked[0]
     assert entry in str(caught.value)
     assert caught.value.__context__ is None
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+@pytest.mark.parametrize(
+    'dtype',
+    [
+        torch.uint8, torch.int8, torch.int16, torch.int32, torch.int64,
+        torch.float16, torch.bfloat16, torch.float32, torch.float64,
+    ],
+)
+def test_c1_fourteen_asymmetric_ratios_across_label_dtypes(build_loss, weighted, dtype):
+    """驗收標準 1：九種標籤型別在兩模式下均保留十四欄非對稱比例、正確梯度及原始輸入。"""
+    counts = [1, 13, 4, 11, 2, 9, 6, 14, 3, 8, 12, 5, 10, 7]
+    ratios = [14, 2 / 13, 11 / 4, 4 / 11, 13 / 2, 2 / 3, 3 / 2,
+              1 / 14, 4, 7 / 8, 1 / 4, 2, 1 / 2, 8 / 7]
+    targets = torch.tensor(
+        [[int((row + 3 * col) % 15 < count) for col, count in enumerate(counts)]
+         for row in range(15)],
+        dtype=dtype,
+    )
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=weighted)
+    _assert_targets_unchanged(targets, original)
+
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    factors = torch.tensor(ratios if weighted else [1.0] * 14, dtype=torch.float64)
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (14,)
+        torch.testing.assert_close(weight.double(), factors, rtol=1e-6, atol=0.0)
+    else:
+        assert criterion.pos_weight is None
+
+    # 獨立小批次讓每欄都有正負樣本，直接用解析式驗證平均損失與梯度。
+    labels = torch.tensor([[1.0] * 14, [0.0] * 14], dtype=torch.float64)
+    labels_original = labels.clone()
+    logits = torch.tensor(
+        [[math.log(2.0)] * 14, [-math.log(3.0)] * 14],
+        dtype=torch.float64, requires_grad=True,
+    )
+    expected_loss = (factors.sum().item() * math.log(1.5) + 14 * math.log(4 / 3)) / 28
+    expected_grad = torch.stack((-factors / 3, torch.full_like(factors, 0.25))) / 28
+
+    loss = criterion(logits, labels)
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.requires_grad
+    assert loss.item() == pytest.approx(expected_loss, rel=1e-6, abs=0.0)
+    loss.backward()
+    assert isinstance(logits.grad, torch.Tensor)
+    torch.testing.assert_close(logits.grad, expected_grad, rtol=1e-6, atol=0.0)
+    _assert_targets_unchanged(labels, labels_original)
+    _assert_targets_unchanged(targets, original)
