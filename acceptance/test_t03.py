@@ -1079,3 +1079,409 @@ def test_c4_unknown_strategy_keeps_existing_behavior(
     _t03_reject_with_existing_behavior(
         model, monkeypatch, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
+
+
+def _t03_parameter_state(model):
+    result = {}
+    for name, parameter in model.named_parameters():
+        grad = parameter.grad
+        registries = {}
+        for key in ('_backward_hooks', '_post_accumulate_grad_hooks'):
+            registry = getattr(parameter, key, None)
+            registries[key] = (
+                registry,
+                tuple(registry.items()) if registry is not None else (),
+            )
+        result[name] = (
+            parameter,
+            grad,
+            None if grad is None else grad.detach().clone(),
+            None if grad is None else grad._version,
+            registries,
+        )
+    return result
+
+
+def _t03_assert_parameter_state(model, before):
+    current = dict(model.named_parameters())
+    assert tuple(current) == tuple(before)
+    for name, (parameter, grad, value, version, registries) in before.items():
+        assert current[name] is parameter, name
+        assert parameter.grad is grad, name
+        if grad is None:
+            assert parameter.grad is None, name
+        else:
+            assert isinstance(parameter.grad, torch.Tensor), name
+            assert parameter.grad._version == version, name
+            assert parameter.grad.dtype == value.dtype, name
+            assert parameter.grad.device == value.device, name
+            assert torch.equal(parameter.grad, value), name
+        for key, (registry, entries) in registries.items():
+            actual = getattr(parameter, key, None)
+            assert actual is registry, (name, key)
+            if registry is not None:
+                assert tuple(actual) == tuple(k for k, _ in entries), (name, key)
+                for handle_id, hook in entries:
+                    assert actual[handle_id] is hook, (name, key, handle_id)
+
+
+def _t03_watch_parameter_changes(model, monitor):
+    from torch.utils.hooks import RemovableHandle
+
+    events = []
+    names = {id(p): name for name, p in model.named_parameters()}
+    registries = {}
+    for name, parameter in model.named_parameters():
+        for key in ('_backward_hooks', '_post_accumulate_grad_hooks'):
+            registry = getattr(parameter, key, None)
+            if registry is not None:
+                registries[id(registry)] = (name, key)
+
+    def watch_registration(method_name, registry_name):
+        original = getattr(torch.Tensor, method_name)
+
+        def record(parameter, *args, **kwargs):
+            name = names.get(id(parameter))
+            if name is not None:
+                events.append((name, method_name))
+            handle = original(parameter, *args, **kwargs)
+            if name is not None:
+                registry = getattr(parameter, registry_name, None)
+                if registry is not None:
+                    registries[id(registry)] = (name, registry_name)
+            return handle
+
+        monitor.setattr(torch.Tensor, method_name, record)
+
+    original_remove = RemovableHandle.remove
+    original_setattr = torch.nn.Parameter.__setattr__
+    original_delattr = torch.nn.Parameter.__delattr__
+
+    def record_remove(handle):
+        registry = handle.hooks_dict_ref()
+        if registry is not None and id(registry) in registries:
+            events.append((*registries[id(registry)], 'remove', handle.id))
+        return original_remove(handle)
+
+    def record_assignment(parameter, key, value):
+        if id(parameter) in names and key in {
+            'grad', '_grad', '_backward_hooks', '_post_accumulate_grad_hooks'
+        }:
+            if getattr(parameter, key, None) is not value:
+                events.append((names[id(parameter)], 'set', key))
+        return original_setattr(parameter, key, value)
+
+    def record_deletion(parameter, key):
+        if id(parameter) in names and key in {
+            'grad', '_grad', '_backward_hooks', '_post_accumulate_grad_hooks'
+        }:
+            events.append((names[id(parameter)], 'delete', key))
+        return original_delattr(parameter, key)
+
+    watch_registration('register_hook', '_backward_hooks')
+    watch_registration('register_post_accumulate_grad_hook', '_post_accumulate_grad_hooks')
+    monitor.setattr(RemovableHandle, 'remove', record_remove)
+    monitor.setattr(torch.nn.Parameter, '__setattr__', record_assignment)
+    monitor.setattr(torch.nn.Parameter, '__delattr__', record_deletion)
+    return events
+
+
+def _t03_reject_preserving_parameter_state(
+    model, monkeypatch, strategy, populated, **options
+):
+    handles = []
+    calls = []
+
+    def existing_gradient_hook(gradient):
+        calls.append('gradient')
+        return gradient
+
+    def existing_accumulation_hook(parameter):
+        calls.append('accumulation')
+
+    head_weight = model.head.weight
+    assert head_weight.requires_grad
+    try:
+        if populated:
+            for index, parameter in enumerate(model.parameters(), start=1):
+                parameter.grad = torch.full_like(parameter, float(index))
+            assert torch.count_nonzero(head_weight.grad) == head_weight.numel()
+            for parameter in (head_weight, next(model.backbone.parameters())):
+                if not parameter.requires_grad:
+                    continue
+                for key, register, hook in (
+                    ('_backward_hooks', parameter.register_hook, existing_gradient_hook),
+                    (
+                        '_post_accumulate_grad_hooks',
+                        parameter.register_post_accumulate_grad_hook,
+                        existing_accumulation_hook,
+                    ),
+                ):
+                    handle = register(hook)
+                    registry = getattr(parameter, key)
+                    handles.append((parameter, key, registry, handle, handle.id, hook))
+                    assert registry[handle.id] is hook
+            assert len(handles) >= 2
+        else:
+            assert all(p.grad is None for p in model.parameters())
+            assert head_weight._backward_hooks is None
+
+        before = _t03_parameter_state(model)
+        with monkeypatch.context() as monitor:
+            events = _t03_watch_parameter_changes(model, monitor)
+            _t03_reject_with_existing_behavior(
+                model, monkeypatch, strategy, **options
+            )
+        assert events == []
+        assert calls == []
+        _t03_assert_parameter_state(model, before)
+        for parameter, key, registry, handle, handle_id, hook in handles:
+            assert handle.id == handle_id
+            assert getattr(parameter, key) is registry
+            assert registry[handle_id] is hook
+            assert handle.hooks_dict_ref() is registry
+
+        if populated:
+            head_weight.grad = None
+            head_weight.sum().backward()
+            assert calls == ['gradient', 'accumulation']
+            assert torch.equal(head_weight.grad, torch.ones_like(head_weight))
+            for parameter, key, registry, handle, handle_id, hook in handles:
+                assert registry[handle_id] is hook
+                handle.remove()
+                assert handle_id not in getattr(parameter, key)
+            calls.clear()
+            head_weight.grad = None
+            head_weight.sum().backward()
+            assert calls == []
+            assert torch.equal(head_weight.grad, torch.ones_like(head_weight))
+    finally:
+        for _, _, _, handle, _, _ in handles:
+            handle.remove()
+
+
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize(
+    ('training', 'head_lr', 'backbone_lr', 'options'),
+    [
+        pytest.param(True, HEAD_LR, 0.0, {}, id='zero-defaults'),
+        pytest.param(False, HEAD_LR, HEAD_LR, {}, id='equal-defaults'),
+        pytest.param(
+            True, HEAD_LR, HEAD_LR, {'rank': 8, 'alpha': 16}, id='equal-explicit'
+        ),
+        pytest.param(
+            False, HEAD_LR, 0.002, {'rank': 2, 'alpha': 4}, id='larger-custom'
+        ),
+        pytest.param(True, HEAD_LR, -0.000001, {}, id='negative-backbone'),
+        pytest.param(False, 0.0, BACKBONE_LR, {}, id='zero-head'),
+        pytest.param(
+            False, -0.000001, BACKBONE_LR, {'rank': 8, 'alpha': 16}, id='negative-head'
+        ),
+        pytest.param(True, HEAD_LR, 0.001001, {}, id='just-larger'),
+        pytest.param(
+            False, 0.002, 0.002, {'rank': 2, 'alpha': 4}, id='alternate-equal'
+        ),
+        pytest.param(
+            False, HEAD_LR, 0.002, {'rank': 0, 'alpha': -1}, id='multiple-invalid'
+        ),
+    ],
+)
+def test_c4_rejected_rates_preserve_parameter_hooks_and_gradients(
+    model, monkeypatch, populated, strategy, training, head_lr, backbone_lr, options
+):
+    """驗收標準 4：拒絕非法學習率前不得註冊或移除參數 hook，也不得改動梯度。"""
+    model.train(training)
+    _t03_reject_preserving_parameter_state(
+        model, monkeypatch, strategy, populated,
+        head_lr=head_lr, backbone_lr=backbone_lr, **options,
+    )
+
+
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize(
+    ('training', 'options'),
+    [
+        pytest.param(True, {'rank': 0, 'alpha': 4}, id='zero-rank'),
+        pytest.param(True, {'rank': 2, 'alpha': 0}, id='zero-alpha'),
+        pytest.param(False, {'rank': 0}, id='zero-rank-default-alpha'),
+        pytest.param(False, {'alpha': 0}, id='default-rank-zero-alpha'),
+        pytest.param(True, {'rank': -1, 'alpha': 16}, id='negative-rank'),
+        pytest.param(False, {'rank': 8, 'alpha': -1}, id='negative-alpha'),
+        pytest.param(False, {'rank': 1.5, 'alpha': 4}, id='fractional-rank'),
+        pytest.param(True, {'rank': 2, 'alpha': 1.5}, id='fractional-alpha'),
+    ],
+)
+def test_c4_rejected_adapter_options_preserve_parameter_hooks_and_gradients(
+    model, monkeypatch, populated, strategy, training, options
+):
+    """驗收標準 4：非法 rank 或 alpha 不得新增、替換或清空梯度與參數 hook。"""
+    model.train(training)
+    _t03_reject_preserving_parameter_state(
+        model, monkeypatch, strategy, populated,
+        head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options,
+    )
+
+
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+@pytest.mark.parametrize(
+    ('strategy', 'training', 'options'),
+    [
+        pytest.param('unknown', True, {}, id='unknown-defaults'),
+        pytest.param('unknown', True, {'rank': 2, 'alpha': 4}, id='unknown-custom'),
+        pytest.param('partial', False, {'rank': 2, 'alpha': 4}, id='partial-custom'),
+        pytest.param('partial', True, {}, id='partial-defaults'),
+        pytest.param('', False, {'rank': 8, 'alpha': 16}, id='empty-explicit'),
+        pytest.param('', True, {}, id='empty-defaults'),
+    ],
+)
+def test_c4_unknown_strategy_preserves_parameter_hooks_and_gradients(
+    model, monkeypatch, populated, strategy, training, options
+):
+    """驗收標準 4：拒絕未知策略時保留參數 hook 的身分、移除功能及梯度原狀。"""
+    model.train(training)
+    _t03_reject_preserving_parameter_state(
+        model, monkeypatch, strategy, populated,
+        head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options,
+    )
+
+
+@pytest.mark.parametrize('populated', [False, True], ids=['empty', 'existing'])
+@pytest.mark.parametrize(
+    ('model', 'layer_index', 'missing', 'training', 'options'),
+    [
+        pytest.param(1, 0, ('q_proj',), True, {}, id='single-q-train-defaults'),
+        pytest.param(
+            1, 0, ('q_proj',), False, {'rank': 2, 'alpha': 4}, id='single-q-eval-custom'
+        ),
+        pytest.param(1, 0, ('v_proj',), False, {}, id='single-v-eval-defaults'),
+        pytest.param(
+            1, 0, ('v_proj',), True, {'rank': 2, 'alpha': 4}, id='single-v-train-custom'
+        ),
+        pytest.param(1, 0, ('q_proj', 'v_proj'), True, {}, id='single-both'),
+        pytest.param(2, 0, ('q_proj',), False, {}, id='first-q'),
+        pytest.param(
+            2, 0, ('v_proj',), True, {'rank': 2, 'alpha': 4}, id='first-v'
+        ),
+        pytest.param(2, 1, ('q_proj',), False, {}, id='second-q'),
+        pytest.param(
+            2, 1, ('v_proj',), True, {'rank': 2, 'alpha': 4}, id='second-v'
+        ),
+        pytest.param(2, 0, ('q_proj', 'v_proj'), False, {}, id='first-both'),
+        pytest.param(
+            2, 1, ('q_proj', 'v_proj'), True, {'rank': 2, 'alpha': 4}, id='second-both'
+        ),
+    ],
+    indirect=['model'],
+)
+def test_c3_missing_targets_preserve_parameter_hooks_and_gradients(
+    model, monkeypatch, populated, layer_index, missing, training, options
+):
+    """驗收標準 3：缺少任一層投影時，掛載前拒絕且完整保留參數 hook 與梯度。"""
+    model.train(training)
+    attentions = [
+        module for module in model.backbone.modules()
+        if {'q_proj', 'v_proj'} <= set(module._modules)
+    ]
+    assert len(attentions) == model.backbone.config.num_hidden_layers
+    attention = attentions[layer_index]
+    for projection in missing:
+        delattr(attention, projection)
+    assert all(projection not in attention._modules for projection in missing)
+    _t03_reject_preserving_parameter_state(
+        model, monkeypatch, 'lora', populated,
+        head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options,
+    )
+
+
+@pytest.mark.parametrize('model', [2], indirect=True)
+@pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
+@pytest.mark.parametrize(
+    ('head_lr', 'backbone_lr', 'options', 'rank', 'alpha'),
+    [
+        pytest.param(HEAD_LR, BACKBONE_LR, {}, 8, 16, id='defaults'),
+        pytest.param(
+            HEAD_LR, BACKBONE_LR, {'rank': 2, 'alpha': 4}, 2, 4, id='rank-2-alpha-4'
+        ),
+        pytest.param(
+            0.002, 0.0003, {'rank': 8, 'alpha': 16}, 8, 16, id='explicit-defaults'
+        ),
+        pytest.param(HEAD_LR, 0.00000001, {'rank': 1}, 1, 16, id='small-default-alpha'),
+        pytest.param(HEAD_LR, 0.000999, {'alpha': 1}, 8, 1, id='near-head-default-rank'),
+        pytest.param(
+            0.002, 0.0003, {'rank': 4, 'alpha': 12}, 4, 12, id='alternate-custom'
+        ),
+        pytest.param(
+            0.000002, 0.000001, {'rank': 1, 'alpha': 1}, 1, 1, id='minimum-integers'
+        ),
+    ],
+)
+def test_c3_multilayer_lora_immediate_mode_groups_and_gradient_paths(
+    model, training, head_lr, backbone_lr, options, rank, alpha
+):
+    """驗收標準 3：兩層 LoRA 立即保留模式，逐層驗證合法設定、分組與反向梯度。"""
+    model.train(training)
+    assert all(module.training is training for module in model.modules())
+    attentions = [
+        module for module in model.backbone.modules()
+        if {'q_proj', 'v_proj'} <= set(module._modules)
+    ]
+    assert len(attentions) == 2
+    targets = {
+        (index, projection): getattr(attention, projection)
+        for index, attention in enumerate(attentions)
+        for projection in ('q_proj', 'v_proj')
+    }
+    assert len({id(base) for base in targets.values()}) == 4
+    original = tuple(model.backbone.parameters())
+    head = tuple(model.head.parameters())
+    optimizer = configure_strategy(
+        model, 'lora', head_lr=head_lr, backbone_lr=backbone_lr, **options
+    )
+    assert model.training is training
+    assert all(module.training is training for module in model.modules())
+    layers = [module for module in model.modules() if isinstance(module, LoraLayer)]
+    assert len(layers) == 4
+    assert {id(layer.get_base_layer()) for layer in layers} == {
+        id(base) for base in targets.values()
+    }
+    adapters = {}
+    for (index, projection), base in targets.items():
+        layer = getattr(attentions[index], projection)
+        assert isinstance(layer, LoraLayer), (index, projection)
+        assert layer.get_base_layer() is base, (index, projection)
+        assert len(layer.lora_A) == 1
+        assert set(layer.lora_A) == set(layer.lora_B)
+        adapter = next(iter(layer.lora_A))
+        assert layer.r[adapter] == rank, (index, projection)
+        assert layer.lora_alpha[adapter] == alpha, (index, projection)
+        a = layer.lora_A[adapter].weight
+        b = layer.lora_B[adapter].weight
+        assert isinstance(a, torch.nn.Parameter)
+        assert isinstance(b, torch.nn.Parameter)
+        assert a.shape == (rank, base.in_features)
+        assert b.shape == (base.out_features, rank)
+        assert a.requires_grad and b.requires_grad
+        adapters[index, projection] = (a, b)
+
+    adapter_parameters = tuple(p for pair in adapters.values() for p in pair)
+    assert len({id(p) for p in adapter_parameters}) == 8
+    assert head
+    assert {id(p) for p in model.head.parameters()} == {id(p) for p in head}
+    assert all(p.requires_grad for p in head)
+    assert all(not p.requires_grad for p in original)
+    expected = {id(p): head_lr for p in (*head, *adapter_parameters)}
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+
+    model.train()
+    assert all(not p.requires_grad for p in original)
+    _assert_trainable(model, expected)
+    _assert_optimizer(optimizer, expected)
+    _backward(model)
+    _assert_gradients(head)
+    for index in range(2):
+        for projection in ('q_proj', 'v_proj'):
+            _assert_gradients(adapters[index, projection])
+    assert all(p.grad is None for p in original)
