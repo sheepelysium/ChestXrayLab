@@ -774,3 +774,206 @@ def test_c2_mixed_rectangular_grids_independent_key_lookup(
             'Nodule': {'hits': 1, 'count': 3, 'rate': 1 / 3},
         },
     )
+
+
+@pytest.mark.parametrize(
+    ('box', 'hits'),
+    [
+        ((-1, 0, 600, 600), 1),
+        ((500, 500, 525, 525), 1),
+        ((0, -1, 600, 600), 1),
+        ((-100, -100, 613, 613), 1),
+        ((-100, 500, 612, 30), 0),
+        ((-100, 500, 612.01, 30), 1),
+        ((500, -100, 30, 612), 0),
+        ((500, -100, 30, 612.01), 1),
+        ((-100, -100, 600, 600), 0),
+        ((512, 500, 513, 30), 1),
+        ((512.01, 500, 513, 30), 0),
+        ((500, 512, 30, 513), 1),
+        ((500, 512.01, 30, 513), 0),
+        ((900, 900, 200, 200), 0),
+        ((-600, -600, 2200, 2200), 1),
+    ],
+)
+def test_c4_partial_overflow_original_coordinates(box, hits):
+    """驗收標準 4：部分越界框依原始座標判定命中，保留左上含與右下不含。"""
+    _t08_assert_single(np.array([[1.0]]), [box], hits)
+
+
+@pytest.mark.parametrize(
+    'outside',
+    [
+        (1024, 0, 10, 10),
+        (1024, 500, 10, 30),
+        (-10, 500, 10, 30),
+        (500, -10, 30, 10),
+        (500, 1024, 30, 10),
+        (1100, 500, 20, 30),
+        (-1100, 500, 20, 30),
+        (500, -1100, 30, 20),
+        (500, 1100, 30, 20),
+        (-600, -600, 100, 100),
+        (1100, 1100, 100, 100),
+    ],
+)
+def test_c4_fully_outside_counts_as_one_miss(outside):
+    """驗收標準 4：完全越界的唯一框在四個方向與角落均保留一筆未命中。"""
+    _t08_assert_single(np.array([[1.0]]), [outside], 0)
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+@pytest.mark.parametrize(
+    'outside',
+    [
+        (1024, 0, 10, 10),
+        (-20, 500, 10, 30),
+        (500, -20, 30, 10),
+        (500, 1024, 30, 10),
+    ],
+)
+def test_c4_same_label_retains_outside_image_in_denominator(outside, reverse):
+    """驗收標準 4：同類一張完全越界與一張命中合計一比二，與鍵順序無關。"""
+    other = ('image_b', 'Mass')
+    boxes = {KEY: [outside], other: [_T08_HIT]}
+    if reverse:
+        boxes = dict(reversed(list(boxes.items())))
+    heatmaps = {key: np.array([[1.0]]) for key in boxes}
+    _assert_scores(
+        pointing_game(heatmaps, boxes),
+        {'Mass': {'hits': 1, 'count': 2, 'rate': 0.5}},
+    )
+
+
+@pytest.mark.parametrize('reverse', [False, True])
+def test_c4_outside_denominators_are_independent_per_label(reverse):
+    """驗收標準 4：同圖不同類獨立計分，僅有越界框的類別仍保留分母。"""
+    boxes = {
+        KEY: [(1024, 0, 10, 10)],
+        ('image_b', 'Mass'): [(-1, 0, 600, 600)],
+        ('image_a', 'Nodule'): [(500, 500, 525, 525)],
+        ('image_b', 'Nodule'): [(-20, 500, 10, 30)],
+        ('image_c', 'Nodule'): [(500, -20, 30, 10), (500, 1024, 30, 10)],
+        ('image_a', 'Effusion'): [(500, 1024, 30, 10)],
+    }
+    heatmaps = {key: np.array([[1.0]]) for key in boxes}
+    if reverse:
+        boxes = dict(reversed(list(boxes.items())))
+    _assert_scores(
+        pointing_game(heatmaps, boxes),
+        {
+            'Mass': {'hits': 1, 'count': 2, 'rate': 0.5},
+            'Nodule': {'hits': 1, 'count': 3, 'rate': 1 / 3},
+            'Effusion': {'hits': 0, 'count': 1, 'rate': 0.0},
+        },
+    )
+
+
+@pytest.mark.parametrize(
+    'hit',
+    [_T08_HIT, (-1, 0, 600, 600), (500, 500, 525, 525)],
+    ids=['inside', 'partial-left', 'partial-bottom-right'],
+)
+@pytest.mark.parametrize(
+    'outside',
+    [
+        (1024, 0, 10, 10),
+        (-10, 500, 10, 30),
+        (500, -10, 30, 10),
+        (500, 1024, 30, 10),
+    ],
+)
+def test_c4_mixed_outside_and_hit_box_order(outside, hit):
+    """驗收標準 4：完全越界框與命中框以不同順序共存，任一框命中只計一次。"""
+    partial_miss = (-100, 0, 600, 600)
+    for candidates in (
+        [outside, hit],
+        [hit, outside],
+        [outside, hit, partial_miss],
+        [partial_miss, outside, hit],
+        [hit, partial_miss, outside],
+        [outside, hit, _T08_HIT],
+        [hit, outside, (-1, 0, 600, 600)],
+        [(-1, 0, 600, 600), hit, outside],
+    ):
+        _t08_assert_single(np.array([[1.0]]), candidates, 1)
+    for candidates in (
+        [outside, partial_miss],
+        [partial_miss, outside],
+        [outside, _T08_MISS, partial_miss],
+    ):
+        _t08_assert_single(np.array([[1.0]]), candidates, 0)
+
+
+@pytest.mark.parametrize(
+    ('base', 'base_hits'),
+    [
+        ((-1, 0, 600, 600), 1),
+        ((0, -1, 600, 600), 1),
+        ((-1, -1, 600, 600), 1),
+        ((-20, -20, 10, 10), 0),
+        ((1024, 0, 10, 10), 0),
+        ((0, 1024, 10, 10), 0),
+    ],
+)
+@pytest.mark.parametrize(
+    ('coordinate', 'value'),
+    [
+        pytest.param(index, value, id=f'{name}-{kind}')
+        for index, name in enumerate(('x', 'y', 'width', 'height'))
+        for kind, value in _T08_NONFINITE
+    ] + [
+        pytest.param(2, 0, id='zero-width'),
+        pytest.param(2, -1, id='negative-width'),
+        pytest.param(3, 0, id='zero-height'),
+        pytest.param(3, -1, id='negative-height'),
+    ],
+)
+def test_c4_overflow_does_not_bypass_box_validation(base, base_hits, coordinate, value):
+    """驗收標準 4：負座標或完全越界仍須拒絕非有限值及非正寬高，先命中亦同。"""
+    invalid = list(base)
+    invalid[coordinate] = value
+    invalid = tuple(invalid)
+    outside = (1024, 0, 10, 10)
+    partial_hit = (-1, 0, 600, 600)
+    for prefix, suffix, expected_hits in (
+        ([], [], base_hits),
+        ([outside], [], base_hits),
+        ([], [outside], base_hits),
+        ([], [partial_hit, outside], 1),
+        ([partial_hit], [outside], 1),
+        ([outside, partial_hit], [], 1),
+        ([_T08_HIT, outside], [], 1),
+    ):
+        _t08_assert_single(
+            np.array([[1.0]]), [*prefix, base, *suffix], expected_hits
+        )
+        with pytest.raises(ValueError):
+            pointing_game(
+                {KEY: np.array([[1.0]])},
+                {KEY: [*prefix, invalid, *suffix]},
+            )
+
+
+def test_c2_labels_are_keys():
+    """驗收標準 2：同張影像的任意字串類別各自計分。"""
+    keys = [('image_a', label) for label in ('A', 'B', 'Effusion', '非預設類別')]
+    heatmaps = {key: np.array([[1.0]]) for key in keys}
+    boxes = {key: [_T08_MISS if key[1] == 'B' else _T08_HIT] for key in reversed(keys)}
+    _assert_scores(pointing_game(heatmaps, boxes), {
+        'A': {'hits': 1, 'count': 1, 'rate': 1.0},
+        'B': {'hits': 0, 'count': 1, 'rate': 0.0},
+        'Effusion': {'hits': 1, 'count': 1, 'rate': 1.0},
+        '非預設類別': {'hits': 1, 'count': 1, 'rate': 1.0},
+    })
+
+
+@pytest.mark.parametrize('missing', [0, 1])
+@pytest.mark.parametrize('second', [('image_b', 'Mass'), ('image_a', 'Effusion')])
+def test_c3_one_missing_without_extra_heatmaps(missing, second):
+    """驗收標準 3：僅少一張必要熱力圖且無多餘鍵，缺少首或末鍵都不可計分。"""
+    keys = (KEY, second)
+    boxes = {key: [_T08_HIT] for key in keys}
+    heatmaps = {keys[1 - missing]: np.array([[1.0]])}
+    with pytest.raises(ValueError):
+        pointing_game(heatmaps, boxes)
