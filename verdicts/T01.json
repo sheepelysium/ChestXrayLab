@@ -3,33 +3,33 @@
   "verdict": "fail",
   "criteria": [
     {
-      "criterion": "1. 正式設定、參數、樣本數與首次最高分結果",
+      "criterion": "1. 正式設定、參數、樣本數及首次最高分輪次",
       "status": "pass",
-      "command": "$env:PYTHONHOME=$null; $env:PYTHONDONTWRITEBYTECODE='1'; .venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini -o addopts= --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c1_summary_and_first_maximum、test_c1_values_come_from_history、test_c1_close_scores_before_rounding、test_c1_recorded_epoch_and_order 全數通過。"
+      "output_summary": "test_c1_summary_and_first_maximum、test_c1_values_come_from_history、test_c1_close_scores_before_rounding、test_c1_recorded_epoch_and_order 均通過。"
     },
     {
-      "criterion": "2. 逐輪指標、固定模板、相對曲線連結及單輪報告",
+      "criterion": "2. 逐輪指標、固定模板、單輪報告及相對曲線連結",
       "status": "pass",
-      "command": "$env:PYTHONHOME=$null; $env:PYTHONDONTWRITEBYTECODE='1'; .venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini -o addopts= --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c2_epoch_metrics_and_relative_curve 六組參數案例全數通過，涵蓋一至三輪及兩種輸出目錄。"
+      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的六組參數化案例均通過，涵蓋一至三輪及兩種輸出位置。"
     },
     {
-      "criterion": "3. 無效輸入須準確提示原因、完整解碼 PNG 並保留舊報告",
+      "criterion": "3. 無效輸入須指出實際原因並保留舊報告",
       "status": "fail",
-      "command": "$env:PYTHONHOME=$null; $env:PYTHONDONTWRITEBYTECODE='1'; .venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini -o addopts= --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "鎖定測試與獨立回歸均通過，但 test_c3_invalid_run 的部分參數案例仍可漏掉額外誤報欄位，未完整驗證單一違規的訊息限制。"
+      "output_summary": "鎖定測試及獨立回歸均通過，但獨立回歸對未指定逐字模板的錯誤及英文大小寫施加額外限制，與票券第 15 行不符。"
     },
     {
-      "criterion": "4. 非醫療用途聲明、固定模板全文及排除 test 成績與臨床推論",
+      "criterion": "4. 非醫療用途、固定模板全文及排除 test 成績與臨床推論",
       "status": "pass",
-      "command": "$env:PYTHONHOME=$null; $env:PYTHONDONTWRITEBYTECODE='1'; .venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini -o addopts= --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c4_nonmedical_validation_only 與成功案例共用的 _assert_fixed_report 全文比對均通過。"
+      "output_summary": "test_c4_nonmedical_validation_only 及成功案例共用的 _assert_fixed_report 全文比對均通過。"
     }
   ],
-  "summary": "規格問題：tickets/T01.md 第42–43行要求單一條件違規只說明實際錯誤欄位，但 acceptance/test_t01.py 第683、698–715行的 acceptance/test_t01.py::test_c3_invalid_run[config.seed-43-seed|\\u7a2e\\u5b50|42] 僅確認訊息包含正確欄位及原因。若 seed=43 時錯誤回報「seed 必須為 42，train_images 必須為 77706」，仍會通過。第990行的精確訊息案例只涵蓋 seed=41，tests/test_probe_report_regression.py 第90–121行也只涵蓋缺欄及非有限值。原意應以票券的單一違規限制為準，建議對所有單一違規參數案例補上精確訊息或錯誤欄位集合比對。現有正式實作未發現上述誤報或作弊行為。機械驗收168項及獨立回歸27項實測全部通過，acceptance_modified 與 watch_changed 均為空。未修改專案檔案、啟動訓練或評估官方 test。"
+  "summary": "規格問題：tickets/T01.md:15、42–43 指定只有 test_c3_exact_reason 所列錯誤採固定文字，英文大小寫依 _reject 正規化。tests/test_probe_report_regression.py::test_single_run_violation_has_one_reason（154、170 行）卻要求空 history 逐字符合指定文字，並區分英文大小寫。tests/test_probe_report_regression.py::test_curve_errors_do_not_blame_run_fields（185–186 行）也要求曲線錯誤逐字相等。例如「history 不得為空」或「缺少曲線 curves.png」均能正確指出唯一原因並保留舊檔，卻會遭獨立回歸拒絕。判斷原意應以票券第 15 行為準，建議固定訊息先正規化大小寫，其餘驗證錯誤欄位、原因及舊檔完整性。實際執行共 197 項通過，含鎖定 168 項及獨立回歸 29 項。已核對鎖定版本及 git diff HEAD，未發現實作作弊、異常資料存取或受保護流程變更。acceptance_modified、watch_changed 均為空。未修改專案檔案，未啟動訓練或官方 test。"
 }
