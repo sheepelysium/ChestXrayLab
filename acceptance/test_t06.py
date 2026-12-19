@@ -1088,3 +1088,41 @@ def test_c4_real_draws_disjoint_multiple_patients(
     _assert_estimate(result['difference'], 0)
     _assert_count(result['valid'], 4)
     _assert_interval(result['interval'], difference_interval)
+
+
+def test_c4_default_draws_real_disjoint_two_patients(monkeypatch):
+    """驗收標準 4：省略 draws 時共同重抽 2000 輪，依各組與配對有效輪數計算區間。"""
+    from collections import Counter
+
+    monitor, consumed = _record_t06_patient_draws(monkeypatch)
+    result = tube_recall([0.8, 0.2], [1, 0], ['Z', 'A'], threshold=0.5)
+
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['Z', 'A']
+    _assert_count(kwargs.get('draws', 2000), 2000)
+    assert len(consumed) == 2000
+    # 種子 42 的獨立已知抽樣摘要，保留每輪索引的先後順序。
+    assert Counter(tuple(indices) for indices in consumed) == {
+        (0, 0): 504,
+        (1, 1): 498,
+        (0, 1): 494,
+        (1, 0): 504,
+    }
+
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 0)
+    _assert_group(
+        result['tube'], images=1, patients=1, tp=1, fn=0,
+        recall=1, interval=[1, 1], valid=1502,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[0, 0], valid=1496,
+    )
+    _assert_estimate(result['difference'], 1)
+    _assert_count(result['valid'], 998)
+    _assert_interval(result['interval'], [1, 1])
+    assert isinstance(result['auroc_reason'], str)
+    assert '無陰性' in result['auroc_reason']
