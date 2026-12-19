@@ -1728,3 +1728,101 @@ def test_c5_tensor_arithmetic_and_factory_arguments(build_loss, monkeypatch, wei
     assert loss.is_floating_point()
     assert loss.shape == ()
     assert loss.item() == pytest.approx(math.log(2), rel=1e-6)
+
+
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32, torch.float64])
+def test_c3_constant_at_every_fourteen_class_column(build_loss, dtype):
+    """驗收標準 3：逐欄驗證十四類全陰或全陽時的兩模式行為與輸入不變性。"""
+    baseline = torch.tensor([[((row + col) % 2) for col in range(14)] for row in range(6)], dtype=dtype)
+    original = baseline.clone()
+    for weighted in (True, False):
+        criterion = build_loss(baseline, weighted=weighted)
+        _assert_targets_unchanged(baseline, original)
+        assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+        assert criterion.reduction == 'mean'
+        assert criterion.weight is None
+        if weighted:
+            weight = criterion.pos_weight
+            assert isinstance(weight, torch.Tensor)
+            assert weight.is_floating_point()
+            assert weight.device == baseline.device
+            assert weight.shape == (14,)
+            torch.testing.assert_close(weight, torch.ones_like(weight), rtol=0, atol=0)
+        else:
+            assert criterion.pos_weight is None
+            _assert_unweighted_zero_logits(criterion, baseline)
+
+    for column in range(14):
+        for constant in (0, 1):
+            targets = baseline.clone()
+            targets[:, column] = constant
+            original = targets.clone()
+            with pytest.raises(ValueError):
+                build_loss(targets, weighted=True)
+            _assert_targets_unchanged(targets, original)
+            criterion = build_loss(targets, weighted=False)
+            _assert_targets_unchanged(targets, original)
+            assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+            assert criterion.reduction == 'mean'
+            assert criterion.weight is None
+            assert criterion.pos_weight is None
+            _assert_unweighted_zero_logits(criterion, targets)
+
+
+@pytest.mark.parametrize('weighted', [True, False])
+def test_c5_all_arithmetic_tensor_methods_and_import_aliases(build_loss, weighted):
+    """驗收標準 5：先驗證正式工廠，再逐一確認張量四則運算的方法、函式、運算子及合法匯入別名。"""
+    from textwrap import dedent
+
+    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1]], dtype=torch.float32)
+    original = targets.clone()
+    criterion = build_loss(targets, weighted=weighted)
+    _assert_targets_unchanged(targets, original)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (2,)
+        expected = torch.tensor([3.0, 1.0 / 3.0], dtype=torch.float64)
+        torch.testing.assert_close(weight.double(), expected, rtol=1e-6, atol=0.0)
+    else:
+        assert criterion.pos_weight is None
+    _assert_unweighted_zero_logits(criterion, targets)
+
+    expressions = ['((n - x) + x * 0) / x']
+    for name, left, right in (
+        ('add', '-x', 'n'),
+        ('sub', 'x * 0 + n', 'x'),
+        ('subtract', 'x * 0 + n', 'x'),
+        ('rsub', 'x', 'n'),
+        ('mul', 'n - x', '1'),
+        ('multiply', 'n - x', '1'),
+        ('div', 'n - x', 'x'),
+        ('divide', 'n - x', 'x'),
+        ('true_divide', 'n - x', 'x'),
+    ):
+        suffix = '' if name in ('div', 'divide', 'true_divide') else ' / x'
+        expressions.extend((
+            f'({left}).{name}({right}){suffix}',
+            f'torch.{name}({left}, {right}){suffix}',
+            f't.{name}({left}, {right}){suffix}',
+        ))
+
+    for expression in expressions:
+        _c5_check_loss_source(dedent(f'''
+            import torch
+            import torch as t
+            from torch.nn import BCEWithLogitsLoss as BCE
+
+            def example(train_targets, *, weighted):
+                if not weighted:
+                    return BCE(reduction='mean')
+                n = train_targets.size(0)
+                x = train_targets.sum(dim=0, dtype=t.float32)
+                ratio = {expression}
+                return BCE(pos_weight=ratio, reduction='mean')
+        '''))
