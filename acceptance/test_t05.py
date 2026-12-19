@@ -363,7 +363,7 @@ def test_c6_reject_invalid_draw_counts(draws):
 @pytest.mark.parametrize('ids', [[['A', 'B'], ['C', 'D']], ['A', 123]])
 def test_c6_reject_invalid_patient_ids(ids):
     """驗收標準 6：區間計算拒絕二維病人序列及非字串識別值。"""
-    rows = 4 if isinstance(ids[0], list) else 2
+    rows = len(ids)
     targets = np.array([[0], [1], [0], [1]])[:rows]
     scores = np.array([[0.1], [0.9], [0.2], [0.8]])[:rows]
     with pytest.raises((TypeError, ValueError)):
@@ -456,3 +456,152 @@ def test_c6_reference_probability_endpoints():
     result = intervals(targets, scores, ['A', 'B'], reference=reference, draws=5)
     zero = (0.0, 0.0, 0.0, 4, 5)
     _check_result(result, zero, zero, [zero], [zero])
+
+
+@pytest.mark.parametrize('paired', [False, True])
+def test_c3_second_column_invalidates_macro(paired):
+    """驗收標準 3：第五輪僅第二欄失效時，第一欄仍有效，兩個 macro 均排除該輪。"""
+    ids = ['A', 'A', 'B', 'B']
+    targets = np.array([[0, 0], [1, 0], [0, 1], [1, 1]])
+    scores = targets.astype(float)
+    reference = None
+    if paired:
+        reference = np.array([[0.0, 1.0], [1.0, 1.0], [0.0, 0.0], [1.0, 0.0]])
+    result = intervals(targets, scores, ids, reference=reference, draws=5)
+    if paired:
+        zero = (0.0, 0.0, 0.0, 5, 5)
+        _check_result(
+            result,
+            (0.5, 0.5, 0.5, 4, 5),
+            (0.25, 0.25, 0.25, 4, 5),
+            [zero, (1.0, 1.0, 1.0, 4, 5)],
+            [zero, (0.5, 0.5, 0.5, 4, 5)],
+        )
+    else:
+        first = (1.0, 1.0, 1.0, 5, 5)
+        second = (1.0, 1.0, 1.0, 4, 5)
+        _check_result(result, second, second, [first, second], [first, second])
+
+
+@pytest.mark.parametrize('invalid_column', [1, 2])
+@pytest.mark.parametrize('paired', [False, True])
+def test_c3_nonfirst_invalid_column_preserves_other_intervals(invalid_column, paired):
+    """驗收標準 3：中間或末欄失效時，逐欄保留各自區間，macro 只使用全欄有效輪。"""
+    ids = ['A', 'A', 'B', 'B']
+    targets = np.array([[0, 0, 0], [1, 0, 1], [0, 1, 0], [1, 1, 1]])
+    scores = np.array([
+        [0.1, 0.0, 1.0],
+        [0.9, 0.0, 0.0],
+        [0.8, 1.0, 1.0],
+        [0.2, 1.0, 0.0],
+    ])
+    order = [0, 1, 2] if invalid_column == 1 else [0, 2, 1]
+    targets = targets[:, order]
+    scores = scores[:, order]
+    reference = targets.astype(float) if paired else None
+    result = intervals(targets, scores, ids, reference=reference, draws=8)
+    # 四輪混合病人、一輪 AA、三輪 BB。病人間標籤不同的欄位只在混合輪有效。
+    # 第一欄的 AUROC 分別為 3/4、1、0，AP 分別為 5/6、1、1/2。
+    if paired:
+        roc = [
+            (-0.25, -1.0, -0.04375, 8, 8),
+            (0.0, 0.0, 0.0, 4, 8),
+            (-1.0, -1.0, -1.0, 8, 8),
+        ]
+        ap = [
+            (-1 / 6, -0.5, -7 / 240, 8, 8),
+            (0.0, 0.0, 0.0, 4, 8),
+            (-0.5, -0.5, -0.5, 8, 8),
+        ]
+        macro_roc = (-5 / 12, -5 / 12, -5 / 12, 4, 8)
+        macro_ap = (-2 / 9, -2 / 9, -2 / 9, 4, 8)
+    else:
+        roc = [
+            (0.75, 0.0, 0.95625, 8, 8),
+            (1.0, 1.0, 1.0, 4, 8),
+            (0.0, 0.0, 0.0, 8, 8),
+        ]
+        ap = [
+            (5 / 6, 0.5, 233 / 240, 8, 8),
+            (1.0, 1.0, 1.0, 4, 8),
+            (0.5, 0.5, 0.5, 8, 8),
+        ]
+        macro_roc = (7 / 12, 7 / 12, 7 / 12, 4, 8)
+        macro_ap = (7 / 9, 7 / 9, 7 / 9, 4, 8)
+    _check_result(
+        result,
+        macro_roc,
+        macro_ap,
+        [roc[i] for i in order],
+        [ap[i] for i in order],
+    )
+
+
+@pytest.mark.parametrize('invalid_column', [1, 2])
+@pytest.mark.parametrize('paired', [False, True])
+def test_c3_nonfirst_column_zero_valid_draws(invalid_column, paired):
+    """驗收標準 3：中間或末欄零有效輪時，僅該欄及 macro 的上下界為 None。"""
+    ids = ['A', 'B', 'C', 'D', 'E']
+    targets = np.array([
+        [0, 0, 1],
+        [0, 1, 1],
+        [1, 0, 0],
+        [0, 0, 1],
+        [1, 0, 0],
+    ])
+    order = [0, 1, 2] if invalid_column == 1 else [0, 2, 1]
+    targets = targets[:, order]
+    scores = targets.astype(float)
+    reference = scores.copy() if paired else None
+    # 首輪索引為 [0, 3, 3, 2, 2]，未抽到唯一帶有該欄陽性標籤的病人 B。
+    result = intervals(targets, scores, ids, reference=reference, draws=1)
+    value = 0.0 if paired else 1.0
+    valid = (value, value, value, 1, 1)
+    invalid = (value, None, None, 0, 1)
+    columns = [valid, valid, valid]
+    columns[invalid_column] = invalid
+    _check_result(result, invalid, invalid, columns, columns)
+
+
+def test_c4_paired_distinct_scores_same_variable_ranking():
+    """驗收標準 4：兩版分數不同但排名相同，指標隨重抽波動時逐輪配對差仍為零。"""
+    ids = ['A', 'A', 'B', 'B']
+    targets = np.array([[0], [1], [0], [1]])
+    scores = np.array([[0.1], [0.9], [0.8], [0.2]])
+    reference = np.array([[0.05], [0.95], [0.85], [0.15]])
+    roc = (0.75, 0.0, 0.95625, 8, 8)
+    ap = (5 / 6, 0.5, 233 / 240, 8, 8)
+    for version in (scores, reference):
+        single = intervals(targets, version, ids, draws=8)
+        _check_result(single, roc, ap, [roc], [ap])
+    result = intervals(targets, scores, ids, reference=reference, draws=8)
+    zero = (0.0, 0.0, 0.0, 8, 8)
+    _check_result(result, zero, zero, [zero], [zero])
+
+
+@pytest.mark.parametrize('column', [1, 2])
+@pytest.mark.parametrize('constant', [0, 1])
+@pytest.mark.parametrize('paired', [False, True])
+def test_c6_reject_constant_middle_or_last_target_column(column, constant, paired):
+    """驗收標準 6：全資料的中間或末欄只有單一標籤時，單版及配對皆拋出 ValueError。"""
+    ids = ['A', 'A', 'B', 'B']
+    targets = np.array([[0, 0, 1], [1, 0, 0], [0, 1, 1], [1, 1, 0]])
+    scores = np.array([
+        [0.1, 0.2, 0.9],
+        [0.9, 0.3, 0.1],
+        [0.2, 0.8, 0.7],
+        [0.8, 0.7, 0.3],
+    ])
+    targets[:, column] = constant
+    reference = 1.0 - scores if paired else None
+    with pytest.raises(ValueError):
+        intervals(targets, scores, ids, reference=reference, draws=5)
+
+
+def test_c6_reject_two_dimensional_ids_matching_flattened_length_only():
+    """驗收標準 6：二維病人序列攤平後雖符合四列影像，外層長度不同仍須拒絕。"""
+    ids = [['A', 'B'], ['C', 'D']]
+    targets = np.array([[0], [1], [0], [1]])
+    scores = np.array([[0.1], [0.9], [0.2], [0.8]])
+    with pytest.raises((TypeError, ValueError)):
+        intervals(targets, scores, ids, draws=2)
