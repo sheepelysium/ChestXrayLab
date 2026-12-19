@@ -1,0 +1,35 @@
+{
+  "ticket": "T08",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 列優先峰值選取、格心投影及左上含右下不含的邊界判定",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -o addopts= -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t08.py",
+      "exit_code": 0,
+      "output_summary": "test_c1_* 共 76 例通過，涵蓋並列最大值、非方形與單格投影、數值精度及四邊判定。另以記憶體合成資料驗證極小正寬高均命中，恰好位於右界或下界均未命中。"
+    },
+    {
+      "criterion": "2. 逐類統計、同鍵多框只計一次、忽略未標框熱力圖及空字典處理",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -o addopts= -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t08.py",
+      "exit_code": 0,
+      "output_summary": "test_c2_* 共 230 例通過，涵蓋逐鍵獨立計分、多框命中組合、混合網格尺寸、逐類分母、分數命中率及空字典。"
+    },
+    {
+      "criterion": "3. 缺失或無效熱力圖、空框清單、非有限座標、非正寬高及錯誤欄數均拋出 ValueError",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -o addopts= -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t08.py",
+      "exit_code": 0,
+      "output_summary": "test_c3_* 共 1832 例通過，涵蓋各鍵與框的位置、非有限值、維度與欄數錯誤，以及前框已命中仍須驗證後續框。"
+    },
+    {
+      "criterion": "4. 部分越界框保留原始座標、完全越界框保留分母、多框共存及無效框拒絕",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -o addopts= -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t08.py",
+      "exit_code": 0,
+      "output_summary": "test_c4_* 共 149 例通過，涵蓋四方向越界、單像素交集、完全越界計為未命中、同類合計 1/2、多框順序及越界框有效性驗證。"
+    }
+  ],
+  "summary": "T08 驗收通過。機械式驗收為 pass，獨立執行 accept/T08 鎖定測試共 2287 例全數通過，exit code 0。規格、驗收標準與鎖定測試未發現矛盾。src/chestxraylab/localization.py 採用精確分數比較，已額外確認上次退回的兩個 1e-14 極小框案例均正確命中，右下排除邊界亦正確。未發現測試環境偵測、答案硬編碼、替代受驗行為或受保護流程變更。acceptance_modified 與 watch_changed 均為空。機械紀錄另列其他票券 acceptance/test_t03.py 曾變動，本次 git diff HEAD 未涉及該檔。全程未修改檔案，未執行模型訓練或官方 test。"
+}
