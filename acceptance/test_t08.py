@@ -480,3 +480,81 @@ def test_c3_invalid_box_at_every_position(length, position, hit_position, coordi
     candidates[position] = tuple(invalid)
     with pytest.raises(ValueError):
         pointing_game({KEY: np.array([[1.0]])}, {KEY: candidates})
+
+
+@pytest.mark.parametrize(
+    ('heatmap', 'peak', 'wrong'),
+    [
+        pytest.param(
+            np.array([[0.1, 0.9]]),
+            (768, 512), (256, 512), id='positive-fractions',
+        ),
+        pytest.param(
+            np.array([[-0.9], [-0.1]]),
+            (512, 768), (512, 256), id='negative-fractions',
+        ),
+        pytest.param(
+            np.array([[-8.75, 0.25], [0.875, -0.5]]),
+            (256, 768), (256, 256), id='signed-not-absolute',
+        ),
+        pytest.param(
+            np.array([[0.125, 0.875], [0.875, 0.25]]),
+            (768, 256), (256, 768), id='fractional-row-major-tie',
+        ),
+        pytest.param(
+            np.array([[0.75, 0.75], [0.125, 0.5]]),
+            (256, 256), (768, 256), id='fractional-first-cell-tie',
+        ),
+        pytest.param(
+            np.array([[0.1, 0.2, 0.3], [0.4, 0.95, 0.5], [0.6, 0.7, 0.8]]),
+            (512, 512), (170.5, 170.5), id='fractional-center',
+        ),
+        pytest.param(
+            np.array([[0.1, 0.2, 0.3, 0.95], [0.4, 0.5, 0.6, 0.7]]),
+            (896, 256), (128, 256), id='fractional-top-right',
+        ),
+        pytest.param(
+            np.array([[-0.8, -0.7], [-0.6, -0.5], [-0.4, -0.3], [-0.2, -0.1]]),
+            (768, 896), (256, 128), id='fractional-bottom-right',
+        ),
+        pytest.param(
+            np.array([[2**63 - 2, 2**63 - 1]], dtype=np.int64),
+            (768, 512), (256, 512), id='adjacent-int64-maximum',
+        ),
+    ],
+)
+def test_c1_preserve_numeric_peak_order(heatmap, peak, wrong):
+    """驗收標準 1：依原始數值大小及列優先順序選取峰值，核對正確與錯誤位置。"""
+    _t08_assert_single(heatmap.copy(), [(*peak, 1, 1)], 1)
+    _t08_assert_single(heatmap.copy(), [(*wrong, 1, 1)], 0)
+
+
+@pytest.mark.parametrize('dtype', [np.float16, np.float32, np.float64])
+@pytest.mark.parametrize(
+    ('base', 'layout', 'peak', 'wrong'),
+    [
+        pytest.param(
+            0.5, [[0, 0], [0, 1]],
+            (768, 768), (256, 256), id='positive-bottom-right',
+        ),
+        pytest.param(
+            -0.5, [[0, 0], [1, 0]],
+            (256, 768), (256, 256), id='negative-bottom-left',
+        ),
+        pytest.param(
+            0.5, [[0, 0, 0], [0, 1, 0], [0, 0, 0]],
+            (512, 512), (170.5, 170.5), id='positive-center',
+        ),
+        pytest.param(
+            -0.5, [[0, 1], [1, 0]],
+            (768, 256), (256, 768), id='negative-adjacent-tie',
+        ),
+    ],
+)
+def test_c1_adjacent_float_peak_precision(dtype, base, layout, peak, wrong):
+    """驗收標準 1：各浮點精度相鄰可表示值須能區分，真正並列時選列優先的第一格。"""
+    lower = dtype(base)
+    higher = np.nextafter(lower, dtype(1.0))
+    heatmap = np.array([lower, higher], dtype=dtype)[np.array(layout)]
+    _t08_assert_single(heatmap.copy(), [(*peak, 1, 1)], 1)
+    _t08_assert_single(heatmap.copy(), [(*wrong, 1, 1)], 0)
