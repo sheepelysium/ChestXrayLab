@@ -7,23 +7,68 @@ from chestxraylab.losses import build_loss
 
 
 @pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
-def test_c1_weighted_pos_weight(dtype):
+@pytest.mark.parametrize(
+    ('values', 'expected_weights', 'device'),
+    [
+        pytest.param(
+            [[1, 0], [0, 1], [0, 1], [0, 1]],
+            [3.0, 1.0 / 3.0],
+            'cpu',
+            id='two-classes',
+        ),
+        pytest.param(
+            [[1, 1, 1], [0, 1, 1], [0, 0, 1], [0, 0, 0]],
+            [3.0, 1.0, 1.0 / 3.0],
+            'cpu',
+            id='three-classes',
+        ),
+        pytest.param([[0], [1]], [1.0], 'cpu', id='single-class'),
+        pytest.param(
+            [[1, 1], [0, 0], [0, 1]],
+            [2.0, 0.5],
+            'cpu',
+            id='three-rows',
+        ),
+        pytest.param(
+            [[1, 0], [1, 1], [0, 0]],
+            [0.5, 2.0],
+            'cpu',
+            id='three-rows-reversed-ratios',
+        ),
+    ]
+    + (
+        [
+            pytest.param(
+                [[1, 0], [0, 1], [0, 1]],
+                [2.0, 0.5],
+                'cuda:0',
+                id='cuda-three-rows',
+            )
+        ]
+        if torch.cuda.is_available()
+        else []
+    ),
+)
+def test_c1_weighted_pos_weight(dtype, values, expected_weights, device):
     """驗收標準 1：整數與浮點標籤均能建立同裝置的浮點正類權重向量，且輸入不變。"""
-    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1]], dtype=dtype)
+    targets = torch.tensor(values, dtype=dtype, device=device)
     original = targets.clone()
 
     criterion = build_loss(targets, weighted=True)
 
     assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
     weight = criterion.pos_weight
     assert isinstance(weight, torch.Tensor)
     assert weight.is_floating_point()
     assert weight.device == targets.device
-    assert weight.shape == (2,)
-    expected = torch.tensor([3.0, 1.0 / 3.0], dtype=weight.dtype, device=targets.device)
+    assert weight.device == torch.device(device)
+    assert weight.shape == (len(expected_weights),)
+    expected = torch.tensor(expected_weights, dtype=weight.dtype, device=targets.device)
     torch.testing.assert_close(weight, expected)
     assert targets.dtype == original.dtype
     assert targets.device == original.device
+    assert targets.shape == original.shape
     assert torch.equal(targets, original)
 
 
@@ -64,6 +109,13 @@ def test_c2_mean_loss_and_backward(weighted, expected_gradient):
     assert torch.equal(targets, original)
 
 
+def _assert_targets_unchanged(targets, original):
+    assert targets.shape == original.shape
+    assert targets.dtype == original.dtype
+    assert targets.device == original.device
+    torch.testing.assert_close(targets, original, rtol=0, atol=0, equal_nan=True)
+
+
 @pytest.mark.parametrize('weighted', [False, True])
 @pytest.mark.parametrize(
     'targets',
@@ -83,34 +135,47 @@ def test_c2_mean_loss_and_backward(weighted, expected_gradient):
 )
 def test_c3_reject_invalid_targets(weighted, targets):
     """驗收標準 3：兩種模式均拒絕空矩陣、非二維、非二元及非有限標籤。"""
+    targets = targets.clone()
+    original = targets.clone()
     with pytest.raises(ValueError):
         build_loss(targets, weighted=weighted)
+    _assert_targets_unchanged(targets, original)
 
 
-@pytest.mark.parametrize(
-    'targets',
-    [
-        pytest.param(torch.tensor([[1, 0], [0, 0], [1, 0]]), id='all-negative-column'),
-        pytest.param(torch.tensor([[1, 1], [0, 1], [1, 1]]), id='all-positive-column'),
-    ],
-)
-def test_c3_weighted_reject_constant_column(targets):
+_CONSTANT_COLUMN_CASES = [
+    pytest.param([[1, 0], [0, 0], [1, 0]], id='all-negative-column'),
+    pytest.param([[1, 1], [0, 1], [1, 1]], id='all-positive-column'),
+    pytest.param([[0, 1], [0, 0], [0, 1]], id='all-negative-first-column'),
+    pytest.param([[1, 1], [1, 0], [1, 1]], id='all-positive-first-column'),
+    pytest.param(
+        [[1, 0, 0], [0, 0, 1], [1, 0, 1]],
+        id='all-negative-middle-column',
+    ),
+    pytest.param(
+        [[1, 1, 0], [0, 1, 1], [1, 1, 1]],
+        id='all-positive-middle-column',
+    ),
+]
+
+
+@pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
+def test_c3_weighted_reject_constant_column(values):
     """驗收標準 3：加權模式遇到任一全陰或全陽欄均拋出 ValueError。"""
+    targets = torch.tensor(values)
+    original = targets.clone()
     with pytest.raises(ValueError):
         build_loss(targets, weighted=True)
+    _assert_targets_unchanged(targets, original)
 
 
-@pytest.mark.parametrize(
-    'targets',
-    [
-        pytest.param(torch.tensor([[1, 0], [0, 0], [1, 0]]), id='all-negative-column'),
-        pytest.param(torch.tensor([[1, 1], [0, 1], [1, 1]]), id='all-positive-column'),
-    ],
-)
-def test_c3_unweighted_accept_constant_column(targets):
+@pytest.mark.parametrize('values', _CONSTANT_COLUMN_CASES)
+def test_c3_unweighted_accept_constant_column(values):
     """驗收標準 3：無權重模式遇到全陰或全陽欄仍可建立標準平均 BCE 損失。"""
+    targets = torch.tensor(values)
+    original = targets.clone()
     criterion = build_loss(targets, weighted=False)
 
     assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
     assert criterion.pos_weight is None
     assert criterion.reduction == 'mean'
+    _assert_targets_unchanged(targets, original)
