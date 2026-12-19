@@ -1021,3 +1021,33 @@ def test_c3_png_required(tmp_path, payload):
     with pytest.raises(ValueError, match=r'(?i)png|曲線|curve'):
         _write_report(run, output)
     assert output.read_bytes() == b'previous'
+
+@pytest.mark.parametrize(('epochs', 'scores', 'best', 'name'), [
+    ((9, 3), (0.85, 0.85), 9, 'OrgX/resnet_50-v2.1'),
+    ((12, 25), (0.65, 0.71), 25, 'resnet__50'),
+])
+def test_c1_recorded_epoch_and_order(tmp_path, epochs, scores, best, name):
+    data = _history()
+    data['config']['backbone'] = name
+    for row, epoch, score in zip(data['history'], epochs, scores, strict=True):
+        row.update(epoch=epoch, val_macro_auroc=score)
+    data.update(best_epoch=best, best_val_macro_auroc=scores[1])
+    run, output = _prepare(tmp_path, data)
+    _write_report(run, output)
+    assert f'- 最佳 epoch：{best}' in output.read_text(encoding='utf-8').splitlines()
+    _assert_fixed_report(data, run, output)
+
+
+@pytest.mark.parametrize('wrong', [1, 3])
+def test_c3_tie_rejects_position_and_min_epoch(tmp_path, wrong):
+    data = _history()
+    data['history'][0].update(epoch=9, val_macro_auroc=0.71)
+    data['history'][1]['epoch'] = 3
+    data['best_epoch'] = wrong
+    assert _reject(tmp_path, data) == 'best_epoch 必須為首次最高分輪次'
+
+@pytest.mark.parametrize('name', ['__resnet50__', '_resnet50_', 'résnet50', 'resnet@50', 'resnet50\n'])
+def test_c3_invalid_identifier(tmp_path, name):
+    data = _history()
+    data['config']['backbone'] = name
+    assert _reject(tmp_path, data) == 'backbone 格式錯誤'
