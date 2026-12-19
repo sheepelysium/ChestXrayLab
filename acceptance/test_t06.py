@@ -134,6 +134,8 @@ def test_c2_single_tube_positive_with_empty_no_tube_group():
     assert result['difference'] is None
     _assert_count(result['valid'], 0)
     _assert_interval(result['interval'], [None, None])
+    assert isinstance(result['auroc_reason'], str)
+    assert '無陰性' in result['auroc_reason']
 
 
 def test_c2_empty_tube_preserves_no_tube_group():
@@ -155,6 +157,8 @@ def test_c2_empty_tube_preserves_no_tube_group():
     assert result['difference'] is None
     _assert_count(result['valid'], 0)
     _assert_interval(result['interval'], [None, None])
+    assert isinstance(result['auroc_reason'], str)
+    assert '無陰性' in result['auroc_reason']
 
 
 @pytest.mark.parametrize('drain', [-1, 2, '1', 'unknown'])
@@ -216,6 +220,24 @@ def test_c2_threshold_out_of_range(threshold):
     """驗收標準 2：閾值超出範圍時拋出 ValueError。"""
     with pytest.raises(ValueError):
         tube_recall([0.8], [1], ['a'], threshold=threshold, draws=5)
+
+
+@pytest.mark.parametrize(
+    ('threshold', 'tube_recall_expected', 'no_tube_recall_expected'),
+    [(0, 1, 1), (1, 0, 1)],
+)
+def test_c2_threshold_includes_both_endpoints(
+    threshold, tube_recall_expected, no_tube_recall_expected,
+):
+    """驗收標準 2：閾值可取 0 或 1，分數等於端點閾值仍算陽性。"""
+    result = tube_recall(
+        [0, 1], [1, 0], ['P1', 'P1'], threshold=threshold, draws=5,
+    )
+    assert isinstance(result, dict)
+    assert isinstance(result['tube'], dict)
+    assert isinstance(result['no_tube'], dict)
+    _assert_estimate(result['tube']['recall'], tube_recall_expected)
+    _assert_estimate(result['no_tube']['recall'], no_tube_recall_expected)
 
 
 def test_c3_view_baseline_column_rates_and_query_order():
@@ -402,6 +424,35 @@ def test_c4_zero_valid_draws_preserve_original_estimates(monkeypatch):
     _assert_interval(result['interval'], [None, None])
 
 
+def test_c4_disjoint_valid_draws_have_no_paired_difference(monkeypatch):
+    """驗收標準 4：兩組各有一輪有效但輪次不重疊時，共同有效輪數為零且不補抽。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    monitor.return_value = iter([
+        np.asarray([0, 0], dtype=np.intp),
+        np.asarray([1, 1], dtype=np.intp),
+    ])
+    result = tube_recall(
+        [0.9, 0.2], [1, 0], ['P1', 'P2'], threshold=0.5, draws=2,
+    )
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['P1', 'P2']
+    _assert_count(kwargs['draws'], 2)
+    assert isinstance(result, dict)
+    _assert_group(
+        result['tube'], images=1, patients=1, tp=1, fn=0,
+        recall=1, interval=[1, 1], valid=1,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[0, 0], valid=1,
+    )
+    _assert_estimate(result['difference'], 1)
+    _assert_count(result['valid'], 0)
+    _assert_interval(result['interval'], [None, None])
+
+
 def test_c4_exclude_unannotated_before_patient_sampling():
     """驗收標準 4：先排除未標註病人，再共同重抽並計算區間。"""
     result = tube_recall(
@@ -423,14 +474,42 @@ def test_c4_exclude_unannotated_before_patient_sampling():
     _assert_interval(result['interval'], [0, 0.9])
 
 
+def test_c4_mixed_annotations_preserve_labeled_images(monkeypatch):
+    """驗收標準 4：同一病人有未標影像時，仍保留其已標影像參與共同重抽。"""
+    monitor = _monitor_patient_samples(monkeypatch)
+    result = tube_recall(
+        [0.9, 0.2, 0.1, 0.99], [1, 0, None, None],
+        ['P1', 'P1', 'P1', 'P2'], threshold=0.5, draws=10,
+    )
+    monitor.assert_called_once()
+    args, kwargs = monitor.call_args
+    sampled_ids = args[0] if args else kwargs['patient_ids']
+    assert list(sampled_ids) == ['P1', 'P1']
+    _assert_count(kwargs['draws'], 10)
+    assert isinstance(result, dict)
+    _assert_count(result['unannotated'], 2)
+    _assert_group(
+        result['tube'], images=1, patients=1, tp=1, fn=0,
+        recall=1, interval=[1, 1], valid=10,
+    )
+    _assert_group(
+        result['no_tube'], images=1, patients=1, tp=0, fn=1,
+        recall=0, interval=[0, 0], valid=10,
+    )
+    _assert_estimate(result['difference'], 1)
+    _assert_count(result['valid'], 10)
+    _assert_interval(result['interval'], [1, 1])
+
+
 def test_c4_all_unannotated(monkeypatch):
     """驗收標準 4：全為未標註時兩組及差值皆無法估計，有效輪數皆為零。"""
     monitor = _monitor_patient_samples(monkeypatch)
     result = tube_recall(
-        [0.8, 0.2], [None, None], ['Z', 'A'], threshold=0.5, draws=5,
+        [0.1, 0.5, 0.9], [None, None, None],
+        ['P1', 'P1', 'P2'], threshold=0.5, draws=5,
     )
     assert isinstance(result, dict)
-    _assert_count(result['unannotated'], 2)
+    _assert_count(result['unannotated'], 3)
     for name in ('tube', 'no_tube'):
         _assert_group(
             result[name], images=0, patients=0, tp=0, fn=0,
@@ -439,6 +518,8 @@ def test_c4_all_unannotated(monkeypatch):
     assert result['difference'] is None
     _assert_count(result['valid'], 0)
     _assert_interval(result['interval'], [None, None])
+    assert isinstance(result['auroc_reason'], str)
+    assert '無陰性' in result['auroc_reason']
     monitor.assert_not_called()
 
 
