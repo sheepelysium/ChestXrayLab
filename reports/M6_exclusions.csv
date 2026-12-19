@@ -1,0 +1,13 @@
+image_id,group_id,reason
+00005681_024.png,5,label_conflict
+00007670_030.png,8,label_conflict
+00007670_031.png,8,label_conflict
+00008727_014.png,11,label_conflict
+00008727_015.png,11,label_conflict
+00011702_061.png,13,duplicate
+00015262_003.png,16,duplicate
+00016568_052.png,18,label_conflict
+00016568_053.png,18,label_conflict
+00018721_003.png,20,label_conflict
+00018721_005.png,20,label_conflict
+00029476_004.png,25,duplicate
