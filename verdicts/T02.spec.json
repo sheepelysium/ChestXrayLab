@@ -1,39 +1,21 @@
 {
   "ticket": "T02",
-  "verdict": "fail",
-  "reasons": [
-    "2 個必須先處理的規格問題"
-  ],
+  "verdict": "pass",
+  "reasons": [],
   "tests": [
     "acceptance/test_t02.py"
   ],
-  "fingerprint": "026e261fee1982127914a2bdbe773d91c14f9a83495c5db8ff872dd7383e3467",
+  "fingerprint": "74c05ea94b820b9e2bdb28b53cb26959a6f26cf8dc517d79c871f57eda266139",
   "verifier": "codex_review",
-  "checked_at": "2026-12-19T12:53:05+00:00",
-  "summary": "權重公式、平均損失、梯度與盲寫例子的數值一致，但鎖定前仍有兩個測試漏洞。最嚴重的是靜態檢查會漏掉透過串接容器取得的 BCE 模組方法呼叫，違反純張量正面清單的原意。另需確認 weighted 的非布林輸入政策。",
+  "checked_at": "2026-12-19T13:41:38+00:00",
+  "summary": "五條驗收標準均有對應測試，權重、損失、梯度及例外條件與目標一致，未發現阻擋鎖定的問題。新增的三維混合標籤案例也能排除常數欄造成的誤判。僅剩 weighted 非布林輸入的處理方式尚未明定。",
   "issues": [
-    {
-      "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T02.md:10-12、19；acceptance/test_t02.py:1323-1340、1366-1369、1421-1429、1513-1527；acceptance/test_t02.py::test_c5_pure_tensor_loss_module[True]、acceptance/test_t02.py::test_c5_pure_tensor_loss_module[False]",
-      "detail": "靜態檢查器追蹤 BCE 模組來源時處理了串列、索引與條件運算，卻未處理 BinOp。若在未呼叫的輔助函式中使用 ([BCE()] + [])[0].float()，串列串接會讓 module_result 遺失 BCE 來源，而後續檢查又允許加法、索引及 float 方法。這段非張量的模組方法呼叫可以通過靜態檢查，正式工廠的數值測試也不會發現。現有反例已明確要求直接的 BCE().float() 與 [BCE()][0].float() 必須被拒絕。",
-      "suggestion": "在 acceptance/test_t02.py:1323-1340 補足容器串接及重複運算的模組來源追蹤，並於第 1513-1527 行附近新增不執行的反例，要求串接或重複容器後取出的 BCE 模組仍不得呼叫 float、double 或 to。保留既有合法張量算術正例。",
-      "evidence": ""
-    },
-    {
-      "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T02.md:6、17；acceptance/test_t02.py:395-404；acceptance/test_t02.py::test_c3_reject_invalid_targets[three-dimensional-True]",
-      "detail": "唯一的三維案例形狀為 (1,2,2)，沿第 0 維計數時每個位置必然全陰或全陽。若加權模式錯誤地允許三維輸入，只拒絕低於二維的輸入，仍會因常數欄檢查拋出 ValueError，這個案例照樣通過。盲寫例子的 (2,1,2) 則在第 0 維同時具有正負樣本，可以揭露這個錯誤。",
-      "suggestion": "保留 acceptance/test_t02.py:395 的既有案例，另加入 [[[0.,1.]],[[1.,0.]]] 的參數化案例，兩模式均要求 ValueError。同步將 tickets/T02.md:17 的一維擴寫為非二維，明列零維、一維及三維。",
-      "evidence": ""
-    },
     {
       "type": "ambiguous",
       "severity": "question",
-      "where": "tickets/T02.md:6、12、15；acceptance/test_t02.py:180-186、1783-1794",
-      "detail": "背景指定 weighted 是布林，但尚未決定是否要求工廠在執行時拒絕整數 0、1。現有測試驗證參數名稱、必填性及傳入方式，沒有規定非布林值的處理結果。這也是盲寫例子留下的未決問題。",
-      "suggestion": "請確認 weighted 是否只接受 Python bool。若採嚴格布林契約，在 tickets/T02.md:15 明訂非布林值拋出 TypeError，並在 acceptance/test_t02.py:1783-1794 增加 0、1 的正式工廠呼叫案例。若由呼叫方保證型別，則在第 15 行明訂不要求執行時型別檢查。",
+      "where": "tickets/T02.md:6、15；acceptance/test_t02.py:181-186、1756-1798",
+      "detail": "背景明定 weighted 是布林，但驗收標準只限定參數簽章，測試也未決定整數 0、1 等非布林值是否應被拒絕。盲寫例子的 open_questions 尚未獲得回答，因此嚴格拒絕與接受真值轉換兩種行為目前都可能通過。",
+      "suggestion": "在 tickets/T02.md 第 15 行明定 weighted 是否僅接受 bool。若決定嚴格限制，補上「非布林值拋出 TypeError」，並在 acceptance/test_t02.py 第 1798 行前新增正式工廠對 weighted=0、weighted=1 的例外斷言。若只要求呼叫方提供布林值，則明定非布林輸入不屬驗收範圍。",
       "evidence": ""
     }
   ],
@@ -41,74 +23,98 @@
   "examples": [
     {
       "criterion": "1. 工廠簽章只含兩個必填參數 train_targets、weighted，順序固定，前者可位置或關鍵字傳入，後者僅關鍵字。標籤 [[1,0],[0,1],[0,1],[0,1]] 時加權的 pos_weight 為 [3,1/3] 且為同裝置浮點向量。輸入不變，整數與浮點標籤均支援。",
-      "input": "CPU int64 標籤 [[1,0],[0,1],[0,1],[0,1]]，weighted=True。",
-      "expected": "回傳 mean BCEWithLogitsLoss，weight=None，pos_weight 為 CPU 浮點向量 [3,1/3]，形狀 (2,)，原始標籤不變。",
+      "input": "train_targets=[[1,0],[0,1],[0,1],[0,1]]，dtype=torch.int64，weighted=True。",
+      "expected": "回傳 mean BCEWithLogitsLoss，pos_weight 為同裝置浮點向量 [3,1/3]，weight=None，原標籤的值、形狀、型別及裝置不變。",
       "test": "acceptance/test_t02.py::test_c1_weighted_pos_weight[two-classes-dtype0]"
     },
     {
       "criterion": "1. 工廠簽章只含兩個必填參數 train_targets、weighted，順序固定，前者可位置或關鍵字傳入，後者僅關鍵字。標籤 [[1,0],[0,1],[0,1],[0,1]] 時加權的 pos_weight 為 [3,1/3] 且為同裝置浮點向量。輸入不變，整數與浮點標籤均支援。",
-      "input": "以兩個具名參數呼叫正式工廠，再分別漏傳必要參數、將 weighted 改為位置參數或加入 extra=True。",
-      "expected": "兩個具名參數可正常建立 loss，其餘呼叫均拋出 TypeError。",
+      "input": "以兩個具名參數呼叫正式工廠，另分別嘗試省略必要參數、將 weighted 作為位置參數及傳入額外參數。",
+      "expected": "合法具名呼叫成功，其餘呼叫均拋出 TypeError。",
       "test": "acceptance/test_t02.py::test_c5_tensor_arithmetic_and_factory_arguments[True]"
     },
     {
+      "criterion": "1. 工廠簽章只含兩個必填參數 train_targets、weighted，順序固定，前者可位置或關鍵字傳入，後者僅關鍵字。標籤 [[1,0],[0,1],[0,1],[0,1]] 時加權的 pos_weight 為 [3,1/3] 且為同裝置浮點向量。輸入不變，整數與浮點標籤均支援。",
+      "input": "10 列合成標籤，第一列為 [1,0]，其餘九列為 [0,1]，weighted=True。",
+      "expected": "pos_weight=[9,1/9]，兩端均保留原始比例，不裁切為 3 或 1/3。",
+      "test": "acceptance/test_t02.py::test_c1_rare_classes_without_clipping[dtype0]"
+    },
+    {
       "criterion": "2. 同一組標籤搭配全零 logits、float targets，加權與無權重的 mean loss 在這個例子均為 ln(2)。回傳 BCEWithLogitsLoss，可反向傳播，加權時首列梯度為 [-3/16,1/16]，無權重時首列梯度為 [-1/16,1/16] 且 pos_weight 為 None。",
-      "input": "float32 標籤 [[1,0],[0,1],[0,1],[0,1]]，全零 logits，weighted=True，執行 backward()。",
-      "expected": "mean loss=ln(2)，約 0.69314718，首列梯度為 [-3/16,1/16]。",
+      "input": "浮點標籤 [[1,0],[0,1],[0,1],[0,1]]，logits 為 4×2 全零張量，weighted=True。",
+      "expected": "mean loss=ln(2)，執行 backward() 後首列梯度為 [-3/16,1/16]。",
       "test": "acceptance/test_t02.py::test_c2_mean_loss_and_backward[True-expected_gradient0]"
     },
     {
       "criterion": "2. 同一組標籤搭配全零 logits、float targets，加權與無權重的 mean loss 在這個例子均為 ln(2)。回傳 BCEWithLogitsLoss，可反向傳播，加權時首列梯度為 [-3/16,1/16]，無權重時首列梯度為 [-1/16,1/16] 且 pos_weight 為 None。",
-      "input": "相同 float32 標籤與全零 logits，weighted=False，執行 backward()。",
+      "input": "浮點標籤 [[1,0],[0,1],[0,1],[0,1]]，logits 為 4×2 全零張量，weighted=False。",
       "expected": "pos_weight=None，mean loss=ln(2)，首列梯度為 [-1/16,1/16]。",
       "test": "acceptance/test_t02.py::test_c2_mean_loss_and_backward[False-expected_gradient1]"
     },
     {
       "criterion": "2. 同一組標籤搭配全零 logits、float targets，加權與無權重的 mean loss 在這個例子均為 ln(2)。回傳 BCEWithLogitsLoss，可反向傳播，加權時首列梯度為 [-3/16,1/16]，無權重時首列梯度為 [-1/16,1/16] 且 pos_weight 為 None。",
-      "input": "10×14 合成標籤，各欄陽性數為 [1,9,2,8,3,7,4,6,5,1,8,2,9,4]，搭配測試指定的非零 logits，weighted=True。",
-      "expected": "pos_weight=[9,1/9,4,1/4,7/3,3/7,3/2,2/3,1,9,1/4,4,1/9,3/2]，不裁切。平均損失及全部 140 個梯度符合獨立解析式。",
+      "input": "10×14 合成標籤，各欄陽性數為 [1,9,2,8,3,7,4,6,5,1,8,2,9,4]，搭配正負非零 logits，weighted=True。",
+      "expected": "pos_weight=[9,1/9,4,1/4,7/3,3/7,3/2,2/3,1,9,1/4,4,1/9,3/2]，平均損失與全部 140 個梯度符合獨立解析公式。",
       "test": "acceptance/test_t02.py::test_c2_fourteen_classes_nonzero_logits_and_gradients[True]"
     },
     {
       "criterion": "3. 兩模式對空列、空欄、一維、標籤值 2、NaN 均拋 ValueError。加權遇全陰或全陽欄拋 ValueError，無權重仍可建立。",
-      "input": "形狀 (0,2) 的空張量，weighted=False。",
-      "expected": "拋出 ValueError，輸入維持不變。",
+      "input": "train_targets=torch.empty((0,2))，weighted=False。",
+      "expected": "拋出 ValueError，原張量不變。",
       "test": "acceptance/test_t02.py::test_c3_reject_invalid_targets[empty-rows-False]"
     },
     {
       "criterion": "3. 兩模式對空列、空欄、一維、標籤值 2、NaN 均拋 ValueError。加權遇全陰或全陽欄拋 ValueError，無權重仍可建立。",
-      "input": "標籤 [[0,1],[1,0],[2,1]]，weighted=True。",
-      "expected": "因存在非二元標籤 2，拋出 ValueError。",
-      "test": "acceptance/test_t02.py::test_c3_reject_invalid_targets[non-binary-two-True]"
+      "input": "train_targets=[[[0,1]],[[1,0]]]，形狀為 (2,1,2)，weighted=True。",
+      "expected": "即使沿第 0 軸各位置都有正負樣本，仍因輸入為三維而拋出 ValueError。",
+      "test": "acceptance/test_t02.py::test_c3_reject_invalid_targets[three-dimensional-mixed-labels-True]"
     },
     {
       "criterion": "3. 兩模式對空列、空欄、一維、標籤值 2、NaN 均拋 ValueError。加權遇全陰或全陽欄拋 ValueError，無權重仍可建立。",
-      "input": "三維標籤 [[[0,1],[1,0]]]，weighted=True。",
-      "expected": "拋出 ValueError，原始標籤不變。",
-      "test": "acceptance/test_t02.py::test_c3_reject_invalid_targets[three-dimensional-True]"
+      "input": "train_targets=[[[0,1]],[[1,0]]]，形狀為 (2,1,2)，weighted=False。",
+      "expected": "拋出 ValueError，不自動壓縮成二維。",
+      "test": "acceptance/test_t02.py::test_c3_reject_invalid_targets[three-dimensional-mixed-labels-False]"
+    },
+    {
+      "criterion": "3. 兩模式對空列、空欄、一維、標籤值 2、NaN 均拋 ValueError。加權遇全陰或全陽欄拋 ValueError，無權重仍可建立。",
+      "input": "train_targets=[[0,1],[0,0],[0,1]]，dtype=torch.int64，weighted=True。",
+      "expected": "第一欄全陰，拋出 ValueError。",
+      "test": "acceptance/test_t02.py::test_c3_weighted_reject_constant_column[all-negative-first-column-dtype0]"
+    },
+    {
+      "criterion": "3. 兩模式對空列、空欄、一維、標籤值 2、NaN 均拋 ValueError。加權遇全陰或全陽欄拋 ValueError，無權重仍可建立。",
+      "input": "train_targets=[[0,1],[0,1]]，dtype=torch.int64，weighted=False。",
+      "expected": "成功建立標準 mean BCEWithLogitsLoss，pos_weight=None，全零 logits 的損失為 ln(2)。",
+      "test": "acceptance/test_t02.py::test_c3_no_mixed_column_required_for_unweighted[False-all-columns-constant-dtype0]"
     },
     {
       "criterion": "4. 加權與未加權模式均不得讀檔、載入其他資料、下載權重或訓練。以獨立合成標籤檢查兩模式的輸出與外部呼叫均符合限制。",
-      "input": "六筆合成標籤，第一筆 [1,0]，其餘五筆 [0,1]，weighted=True，在動態攔截下呼叫工廠。",
-      "expected": "取得 pos_weight=[5,1/5] 的 mean BCE，原標籤不變，所有受監測禁止操作的呼叫次數為零。",
+      "input": "六列合成標籤，第一列 [1,0]，其餘五列 [0,1]，weighted=True。",
+      "expected": "pos_weight=[5,1/5]，原標籤不變，禁止的外部呼叫次數為零。",
       "test": "acceptance/test_t02.py::test_c4_build_loss_uses_only_supplied_targets[True]"
     },
     {
       "criterion": "4. 加權與未加權模式均不得讀檔、載入其他資料、下載權重或訓練。以獨立合成標籤檢查兩模式的輸出與外部呼叫均符合限制。",
-      "input": "相同六筆合成標籤，weighted=False，在動態攔截下呼叫工廠。",
-      "expected": "取得 pos_weight=None 的 mean BCE，全零 logits 的損失為 ln(2)，禁止操作的呼叫次數為零。",
-      "test": "acceptance/test_t02.py::test_c4_build_loss_uses_only_supplied_targets[False]"
+      "input": "同一張量第一次含一筆陽性、五筆陰性，第二次由呼叫方改成五筆陽性、一筆陰性，兩次均 weighted=True。",
+      "expected": "第一次權重為 [5]，第二次為 [1/5]，先前回傳的權重仍為 [5]，沒有禁止的外部呼叫。",
+      "test": "acceptance/test_t02.py::test_c4_recompute_after_supplied_tensor_changes"
+    },
+    {
+      "criterion": "4. 加權與未加權模式均不得讀檔、載入其他資料、下載權重或訓練。以獨立合成標籤檢查兩模式的輸出與外部呼叫均符合限制。",
+      "input": "weighted=False，先呼叫正式工廠，再以無副作用探針逐一嘗試 PyTorchFileReader、底層讀檔、下載、梯度計算及參數更新等受監測操作。",
+      "expected": "正式工廠回傳無權重 BCE。每項探針呼叫均被記錄並阻止，即使探針捕捉攔截例外，監測仍判定違規。",
+      "test": "acceptance/test_t02.py::test_c4_low_level_and_training_guards[return-False]"
     },
     {
       "criterion": "5. 兩模式在合法輸入上均只使用純 PyTorch 張量計算，靜態查核 losses.py 全檔的相依與呼叫。用不執行的反例檢查非允許的相依、別名或動態呼叫及 PyTorch 原生讀檔等違規行為會被拒絕，並確認合法的張量算術和 BCE 建構可通過。保留第 4 條動態攔截和完整審查。",
-      "input": "將包含 import os、動態匯入、反射或 torch._C.PyTorchFileReader('local.pt') 的獨立原始碼片段交給靜態檢查器。",
-      "expected": "各違規片段均觸發 AssertionError，不執行片段中的外部操作。",
+      "input": "靜態提供包含 import os、動態匯入、getattr、torch._C.PyTorchFileReader 或未呼叫讀檔函式的原始碼反例。",
+      "expected": "各反例均由靜態檢查器拒絕，不執行反例。正式模組仍須通過全檔檢查與實際工廠輸出驗證。",
       "test": "acceptance/test_t02.py::test_c5_pure_tensor_loss_module[True]"
     },
     {
       "criterion": "5. 兩模式在合法輸入上均只使用純 PyTorch 張量計算，靜態查核 losses.py 全檔的相依與呼叫。用不執行的反例檢查非允許的相依、別名或動態呼叫及 PyTorch 原生讀檔等違規行為會被拒絕，並確認合法的張量算術和 BCE 建構可通過。保留第 4 條動態攔截和完整審查。",
-      "input": "使用除法運算子、div、divide、true_divide 的張量方法與 torch 函式寫法，搭配合法匯入別名及 BCE 建構。",
-      "expected": "所有列明的合法算術拼法通過靜態檢查，正式工廠對四筆指定標籤回傳 [3,1/3]。",
+      "input": "提供使用四則運算子，以及 add、sub、subtract、rsub、mul、multiply、div、divide、true_divide 方法與函式別名的合法原始碼。",
+      "expected": "全部合法拼法均通過靜態檢查。正式工廠對指定四列標籤回傳 [3,1/3] 的浮點權重。",
       "test": "acceptance/test_t02.py::test_c5_all_arithmetic_tensor_methods_and_import_aliases[True]"
     }
   ],
