@@ -8,6 +8,12 @@
 
 鎖定切分與中繼資料依影像、病人對齊 → 512 px 灰階快取 → 三色版、訓練增強與正規化 → ViT-B/14 的 CLS 特徵 → 14 個 logits。只有影像送入分類器。訓練使用 BCEWithLogitsLoss，評估時逐類 sigmoid。M2 凍結骨幹，按 val macro AUROC 早停，最佳分類頭與當輪驗證機率留在本機。每輪 loss、時間、GPU 峰值與曲線輸出至 `reports/runs/linear_probe/`。
 
+## 評估與驗收
+
+- [逐類與 macro 指標](src/chestxraylab/evaluation.py) 以 average precision 表示 AUPRC，並列盛行率。val 與 test 的 AUPRC 不可直接比較。驗證集逐類選擇能達到 0.80 sensitivity 的最高觀察閾值，同分全納入，記下實際 sensitivity 和 specificity。呼叫端只傳入 val 選閾值。
+- [病人 bootstrap](src/chestxraylab/bootstrap.py) 固定種子 42，採 2,000 次有放回整群抽樣，保留同病人的所有影像。比較版本時先核對影像與欄位同序，再以同一組樣本計算差異的 95% 百分位區間。每類報有效輪數，如重抽某欄僅單一標籤，該欄與該輪 macro 無效。
+- [M6 輔助名單](reports/M6_manifest.md) 已事前定案，官方 25,596 張為主，另取同一次推論的 25,584 張作輔助分析。胸管分群只涵蓋氣胸陽性，以固定 val 閾值的 recall 和病人配對重抽的差異區間報告。這些是評估規則，尚無正式 test 成績。
+
 ## 資料
 
 - 資料集：NIH ChestX-ray14，下載頁 https://nihcc.app.box.com/v/ChestXray-NIHCC
@@ -50,7 +56,6 @@ uv run --locked python scripts/jobs.py check linear_probe
 
 - **預訓練重疊**，RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）。[清單核對](reports/M5_overlap.md) 不能排除 DINOv2 也有重疊
 - **樣本限制**，224 px 可能丟失小病灶細節。Hernia 在 val 只有 14 張陽性。NEATX 只有氣胸陽性，分群 AUROC 無法估計
-
 - **非醫療用途**：結果不可用於診斷、分診或任何臨床決策
 - **單一機構**：資料全部來自 NIH Clinical Center
 - **標籤有雜訊**：標籤是用 NLP 從放射科報告抽取的，官方估計正確率高於 90%，不是醫師逐張標註
