@@ -12,7 +12,7 @@ from chestxraylab.models import ChestXrayClassifier
 
 HEAD_LR = 0.001
 BACKBONE_LR = 0.0001
-LEARNING_RATES = [(HEAD_LR, BACKBONE_LR), (0.002, 0.0003), (0.001, 1e-6), (2e-6, 1e-6)]
+LEARNING_RATES = [(HEAD_LR, BACKBONE_LR), (0.002, 0.0015), (0.1, 0.02), (0.0002, 0.00015), (0.002, 0.0003), (0.001, 1e-6), (2e-6, 1e-6)]
 
 
 @pytest.fixture
@@ -367,6 +367,8 @@ def _monitor_changes(model, monkeypatch):
                 ('negative-head-lr', -0.000001, BACKBONE_LR),
                 ('just-larger-backbone-lr', 0.001, 0.001001),
                 ('equal-alternate-rates', 0.002, 0.002),
+                ('small-equal', 0.0002, 0.0002),
+                ('small-greater', 0.0002, 0.0003),
             ]
         ],
         *[
@@ -451,6 +453,10 @@ def test_c1_linear_probe_ready_before_train(model, head_lr, backbone_lr, options
     assert {id(p) for p in model.head.parameters()} == set(expected)
     _assert_trainable(model, expected)
     _assert_optimizer(optimizer, expected)
+    _backward(model)
+    _assert_gradients(head)
+    assert all(p.grad is None for p in original)
+    assert all(p.grad is None for p in model.backbone.parameters())
 
 
 @pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
@@ -644,6 +650,8 @@ def _t03_assert_rejected_without_changes(model, monkeypatch, strategy, **options
         pytest.param(-0.000001, BACKBONE_LR, id='negative-head-lr'),
         pytest.param(0.001, 0.001001, id='just-larger-backbone-lr'),
         pytest.param(0.002, 0.002, id='equal-alternate-rates'),
+        pytest.param(0.0002, 0.0002, id='small-equal'),
+        pytest.param(0.0002, 0.0003, id='small-greater'),
     ],
 )
 def test_c4_invalid_rates_preserve_hooks_and_methods(
@@ -772,6 +780,10 @@ def test_c1_linear_probe_initial_mode_and_open_interval(
     assert {id(p) for p in model.head.parameters()} == set(expected)
     _assert_trainable(model, expected)
     _assert_optimizer(optimizer, expected)
+    _backward(model)
+    _assert_gradients(head)
+    assert all(p.grad is None for p in original)
+    assert all(p.grad is None for p in model.backbone.parameters())
 
 
 @pytest.mark.parametrize(('training', 'backbone_lr', 'options'), _T03_OPEN_INTERVAL_CASES)
@@ -1772,6 +1784,8 @@ def _t03_invalid_archive_options():
         (-0.000001, BACKBONE_LR),
         (HEAD_LR, 0.001001),
         (0.002, 0.002),
+        (0.0002, 0.0002),
+        (0.0002, 0.0003),
     ):
         for options in ({}, {'rank': 8, 'alpha': 16}, {'rank': 2, 'alpha': 4}):
             yield {'head_lr': head_lr, 'backbone_lr': backbone_lr, **options}
@@ -1963,7 +1977,7 @@ def _t03_check_isolated_lora_paths(model, options, training=False):
 
 
 @pytest.mark.parametrize('model', [1, 2], indirect=True)
-@pytest.mark.parametrize('options', [{}, {'rank': 2, 'alpha': 4}], ids=['defaults', 'rank-2-alpha-4'])
+@pytest.mark.parametrize('options', _T03_VALID_OPTIONS)
 def test_c3_lora_each_projection_changes_logits_and_has_effective_gradients(model, options):
     """驗收標準 3：逐一啟用各層 q/v 低秩分支，確認分類輸出改變且 A/B 均收到非零梯度。"""
     _t03_check_isolated_lora_paths(model, options)
@@ -1972,8 +1986,7 @@ def test_c3_lora_each_projection_changes_logits_and_has_effective_gradients(mode
 @pytest.mark.parametrize('model', [1, 2], indirect=True)
 @pytest.mark.parametrize(
     'options',
-    [{}, {'rank': 2, 'alpha': 4}, {'rank': 4, 'alpha': 12}],
-    ids=['defaults', 'rank-2-alpha-4', 'rank-4-alpha-12'],
+    _T03_VALID_OPTIONS,
 )
 def test_c3_lora_isolated_effective_gradients_in_train_mode(model, options):
     """驗收標準 3：train 模式逐分支確認投影影響 logits 且 A/B 梯度有效。"""
@@ -2059,8 +2072,7 @@ def test_c2_full_effective_head_gradients_after_eval_to_train(model):
 @pytest.mark.parametrize('model', [1, 2], indirect=True)
 @pytest.mark.parametrize(
     'options',
-    [{}, {'rank': 2, 'alpha': 4}, {'rank': 4, 'alpha': 12}],
-    ids=['defaults', 'rank-2-alpha-4', 'rank-4-alpha-12'],
+    _T03_VALID_OPTIONS,
 )
 def test_c3_lora_initial_effective_gradients_after_eval_to_train(model, options):
     """驗收標準 3：從 eval 切回 train 後分類頭及各未改寫初始化的低秩分支均有有效梯度。"""
@@ -2149,3 +2161,112 @@ def test_c4_invalid_options_no_transient_registry_writes(model, strategy, popula
         for options in cases:
             case = deepcopy(model).train(training)
             _t03_assert_registry_rejection(case, strategy, populated, options)
+
+
+import math
+
+
+_T03_NEXTAFTER_SCALES = [
+    pytest.param(0.0002, False, id='small-eval'),
+    pytest.param(0.1, True, id='large-train'),
+]
+
+
+def _t03_check_nextafter_success(model, strategy, head_lr, training, upper):
+    backbone_lr = (
+        math.nextafter(head_lr, 0.0) if upper else math.nextafter(0.0, head_lr)
+    )
+    model.train(training)
+    backbone = model.backbone
+    original = _t03_original_weight_snapshot(backbone)
+    head = _t03_original_weight_snapshot(model.head)
+    assert original and head
+    sites = _t03_projection_sites(model) if strategy == 'lora' else ()
+    optimizer = configure_strategy(
+        model, strategy, head_lr=head_lr, backbone_lr=backbone_lr
+    )
+    adapters = ()
+    if strategy == 'lora':
+        layers, adapters = _t03_verify_projection_sites(model, backbone, sites, 8, 16)
+        assert len(layers) == 2 * backbone.config.num_hidden_layers
+    else:
+        assert model.backbone is backbone
+    expected = {id(p): head_lr for _, _, p, _ in head}
+    expected.update({id(p): head_lr for p in adapters})
+    if strategy == 'full':
+        expected.update({id(p): backbone_lr for _, _, p, _ in original})
+    for after_train in (False, True):
+        if after_train:
+            model.train()
+        if strategy == 'linear_probe':
+            assert all(not m.training for m in model.backbone.modules())
+            if after_train:
+                assert model.training
+                assert all(m.training for m in model.head.modules())
+        else:
+            mode = True if after_train else training
+            assert all(m.training is mode for m in model.modules())
+        _t03_assert_original_weights(model.backbone, original, adapters)
+        _t03_assert_original_weights(model.head, head)
+        _t03_assert_original_weights(model, original + head, adapters)
+        _assert_trainable(model, expected)
+        _assert_optimizer(optimizer, expected)
+    _backward(model)
+    _assert_gradients(tuple(p for _, _, p, _ in head))
+    if strategy == 'full':
+        gradients = [p.grad for _, _, p, _ in original if p.grad is not None]
+        assert gradients
+        assert all(torch.isfinite(g).all() for g in gradients)
+        assert any(torch.count_nonzero(g).item() > 0 for g in gradients)
+    else:
+        assert all(p.grad is None for _, _, p, _ in original)
+    if strategy == 'lora':
+        _assert_gradients(adapters)
+        for (path, _, name, _), layer in zip(sites, layers):
+            key = next(iter(layer.lora_A))
+            a = layer.lora_A[key].weight.grad
+            b = layer.lora_B[key].weight.grad
+            assert torch.isfinite(a).all(), (path, name, 'A')
+            assert torch.isfinite(b).all(), (path, name, 'B')
+            assert (
+                torch.count_nonzero(a).item() > 0
+                or torch.count_nonzero(b).item() > 0
+            ), (path, name, '初始化後 A/B 梯度均為零')
+
+
+@pytest.mark.parametrize(('head_lr', 'training'), _T03_NEXTAFTER_SCALES)
+@pytest.mark.parametrize('upper', [False, True], ids=['above-zero', 'below-head'])
+def test_c1_linear_probe_nextafter_valid_rates(model, head_lr, training, upper):
+    """驗收標準 1：linear_probe 接受不同尺度的最鄰近合法學習率，僅分類頭有有效梯度。"""
+    _t03_check_nextafter_success(model, 'linear_probe', head_lr, training, upper)
+
+
+@pytest.mark.parametrize(('head_lr', 'training'), _T03_NEXTAFTER_SCALES)
+@pytest.mark.parametrize('upper', [False, True], ids=['above-zero', 'below-head'])
+def test_c2_full_nextafter_valid_rates(model, head_lr, training, upper):
+    """驗收標準 2：full 在不同尺度的開區間內緣保留模式、原始參數、精確分組與有效梯度。"""
+    _t03_check_nextafter_success(model, 'full', head_lr, training, upper)
+
+
+@pytest.mark.parametrize(('head_lr', 'training'), _T03_NEXTAFTER_SCALES)
+@pytest.mark.parametrize('upper', [False, True], ids=['above-zero', 'below-head'])
+def test_c3_lora_nextafter_valid_rates(model, head_lr, training, upper):
+    """驗收標準 3：LoRA 在不同尺度的開區間內緣保留模式與掛載，分類頭及各投影均有有效梯度。"""
+    _t03_check_nextafter_success(model, 'lora', head_lr, training, upper)
+
+
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize(('head_lr', 'training'), _T03_NEXTAFTER_SCALES)
+@pytest.mark.parametrize('upper', [False, True], ids=['below-zero', 'above-head'])
+def test_c4_nextafter_invalid_rates_preserve_model(
+    model, monkeypatch, strategy, head_lr, training, upper
+):
+    """驗收標準 4：三種策略拒絕最鄰近的越界學習率，保留模型、參數、既有 hook 與方法。"""
+    backbone_lr = (
+        math.nextafter(head_lr, math.inf) if upper else math.nextafter(0.0, -math.inf)
+    )
+    model.train(training)
+    _t03_check_archive(
+        model, monkeypatch, strategy, True,
+        head_lr=head_lr, backbone_lr=backbone_lr,
+    )
