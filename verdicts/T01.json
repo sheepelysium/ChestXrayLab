@@ -3,33 +3,33 @@
   "verdict": "fail",
   "criteria": [
     {
-      "criterion": "1. 正確呈現正式設定、參數、影像數與首次最高分紀錄。",
+      "criterion": "1. 正確呈現正式設定、參數、樣本數與首次最高分輪次。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "鎖定測試 168 項全數通過。C1 的最高分、同分、不同模型參數、精度與非連續輪次案例均通過。"
+      "output_summary": "test_c1_summary_and_first_maximum、test_c1_values_come_from_history、test_c1_close_scores_before_rounding、test_c1_recorded_epoch_and_order 均通過。"
     },
     {
-      "criterion": "2. 依固定模板呈現逐輪指標與相對曲線連結，支援單輪報告。",
+      "criterion": "2. 逐輪呈現完整指標、正確單位及相對曲線連結，支援單輪報告。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的 formal、nested 各三種輪數共六項通過，數值、單位、順序與相對路徑符合要求。"
+      "output_summary": "test_c2_epoch_metrics_and_relative_curve 的正式與巢狀路徑、單輪至三輪共六項案例均通過。"
     },
     {
-      "criterion": "3. 拒絕不合法輸入，正確說明實際錯誤欄位並保留舊報告。",
+      "criterion": "3. 拒絕不合法輸入，指出實際錯誤欄位並保留舊報告。",
       "status": "fail",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py\n.venv/Scripts/python.exe -m pytest -p no:cacheprovider -v tests/test_probe_report_regression.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "鎖定測試 168 項及獨立回歸 2 項均通過。獨立回歸已補足缺少逐輪 AUROC 與 PNG 像素解碼的證據，但非有限逐輪 AUROC 的錯誤欄位仍可能被誤判，未完整驗證單一違規只指出實際欄位的要求。"
+      "output_summary": "所有拒絕案例及26項獨立回歸均通過，但缺欄位與非有限值測試未完整驗證錯誤訊息只能指出實際違規欄位。現行實作未發現此錯誤。"
     },
     {
-      "criterion": "4. 嚴格符合固定模板，標記非醫療用途且不列 test 成績或臨床推論。",
+      "criterion": "4. 嚴格符合固定模板，標示非醫療用途，不列官方 test 成績或臨床推論。",
       "status": "pass",
-      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t01.py",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v acceptance/test_t01.py tests/test_probe_report_regression.py",
       "exit_code": 0,
-      "output_summary": "test_c4_nonmedical_validation_only 通過。成功案例亦經完整模板比對，未轉錄額外測試成績或臨床內容。"
+      "output_summary": "test_c4_nonmedical_validation_only 與成功案例的 _assert_fixed_report 全文比對均通過。"
     }
   ],
-  "summary": "規格問題：tickets/T01.md:15、42–43 要求單一違規只說明實際錯誤欄位，但 acceptance/test_t01.py:621、630–637、658–670 的欄位正規表示式缺少識別碼邊界。以 acceptance/test_t01.py::test_c3_nonfinite_numbers[nan-history.0.val_macro_auroc]、[inf-history.0.val_macro_auroc]、[-inf-history.0.val_macro_auroc] 為例，若逐輪分數非有限時錯誤回報「best_val_macro_auroc 必須為有限數字」，斷言仍會通過，第 1、2 索引亦有相同缺口。tests/test_probe_report_regression.py:41–48 僅補強缺欄位情境，未涵蓋非有限值。應以票券的精確欄位要求為準，建議在獨立回歸增加逐輪 NaN、正負無窮大的欄位邊界及排除最佳分數欄位斷言，維持既有驗收鎖。實作目前正確傳遞欄位名稱，未發現作弊、異常資料存取或受保護流程變更。清除本次程序衝突的 PYTHONHOME、PYTHONPATH 後，使用現有 Python 3.12.11 虛擬環境完成合成驗收，兩組共 170 項通過。未修改專案檔案、啟動訓練或評估官方 test。"
+  "summary": "規格問題：tickets/T01.md:42–43 要求單一條件違規只說明實際錯誤欄位，但 acceptance/test_t01.py:630–637 的 _assert_reason 僅要求正確欄位與原因同時出現。acceptance/test_t01.py::test_c3_missing_required_field[history.0.train_loss]（第648–655行）即使回報「缺少 train_loss、val_loss」仍可通過。acceptance/test_t01.py::test_c3_nonfinite_numbers[nan-history.0.train_loss]（第658–670行）同樣會放過「train_loss、val_loss 必須為有限數字」。兩例都錯指合法的 val_loss。獨立回歸第70–86行僅補強 epoch 與 val_macro_auroc，未涵蓋上述缺口。應以票券第3條為準，建議補驗其他必要欄位不得被誤報。機械驗收168項通過，實際重跑含獨立回歸共194項全數通過。首次執行因 PYTHONHOME 版本衝突失敗，清除該程序環境變數後通過，另以 Python 3.11 複驗亦全數通過。鎖定測試一致，acceptance_modified 與 watch_changed 均為空。未發現作弊、異常資料存取或實作邏輯缺陷，未修改專案檔案、啟動訓練或評估官方 test。"
 }
