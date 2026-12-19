@@ -179,6 +179,8 @@ def build_loss(monkeypatch):
 
         import inspect
         signature = inspect.signature(losses.build_loss)
+        assert tuple(signature.parameters) == ('train_targets', 'weighted')
+        assert signature.parameters['train_targets'].default is inspect.Parameter.empty
         assert signature.parameters['train_targets'].kind == inspect.Parameter.POSITIONAL_OR_KEYWORD
         assert signature.parameters['weighted'].kind == inspect.Parameter.KEYWORD_ONLY
         assert signature.parameters['weighted'].default is inspect.Parameter.empty
@@ -1234,7 +1236,7 @@ def _c5_check_loss_source(source):
         'isin logical_xor sum mean count_nonzero numel isfinite isnan isinf is_floating_point '
         'amax amin min max allclose isclose square pow reciprocal nonzero '
         'all any eq ne gt ge lt le logical_and logical_or logical_not '
-        'add sub subtract mul multiply div divide true_divide neg negative abs absolute '
+        'add sub subtract rsub mul multiply div divide true_divide neg negative abs absolute '
         'greater greater_equal less less_equal not_equal eq clone detach squeeze unsqueeze '
         'reshape zeros_like ones_like full_like where equal'.split()
     )
@@ -1654,3 +1656,75 @@ def test_c5_binary_validation_tensor_spellings(build_loss, weighted):
                 return torch.nn.BCEWithLogitsLoss(pos_weight=ratio, reduction='mean')
         ''')
         _c5_check_loss_source(source)
+
+
+@pytest.mark.parametrize('weighted', [True, False])
+def test_c5_tensor_arithmetic_and_factory_arguments(build_loss, monkeypatch, weighted):
+    """驗收標準 5：允許反向減法與各種張量四則運算拼寫，並在監控下驗證正式工廠的呼叫介面。"""
+    from textwrap import dedent
+
+    for expression in (
+        'torch.rsub(x, n)',
+        'torch.add(-x, n)',
+        'torch.sub(torch.mul(x, 0) + n, x)',
+        'torch.subtract(torch.multiply(x, 0) + n, x)',
+        'torch.div(n - x, 1)',
+        'torch.divide(n - x, 1)',
+        'torch.true_divide(n - x, 1)',
+        '(n - x) * 1 / 1',
+    ):
+        _c5_check_loss_source(dedent(f'''
+            import torch
+
+            def example(train_targets, *, weighted):
+                if not weighted:
+                    return torch.nn.BCEWithLogitsLoss(reduction='mean')
+                n = train_targets.size(0)
+                x = train_targets.sum(dim=0, dtype=torch.float32)
+                negative = {expression}
+                return torch.nn.BCEWithLogitsLoss(pos_weight=negative / x, reduction='mean')
+        '''))
+
+    losses = sys.modules['chestxraylab.losses']
+    factory = losses.build_loss
+    targets = torch.tensor([[1, 0], [0, 1], [0, 1], [0, 1]])
+    original = targets.clone()
+
+    def probe(train_targets, *, weighted):
+        with pytest.raises(TypeError):
+            factory(weighted=weighted)
+        with pytest.raises(TypeError):
+            factory(train_targets=train_targets)
+        with pytest.raises(TypeError):
+            factory(train_targets, weighted)
+        with pytest.raises(TypeError):
+            factory(train_targets, weighted=weighted, extra=True)
+        with pytest.raises(TypeError):
+            factory(train_targets, weighted, True)
+        return factory(train_targets=train_targets, weighted=weighted)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(losses, 'build_loss', probe)
+        criterion = build_loss(targets, weighted=weighted)
+
+    _assert_targets_unchanged(targets, original)
+    assert isinstance(criterion, torch.nn.BCEWithLogitsLoss)
+    assert criterion.reduction == 'mean'
+    assert criterion.weight is None
+    if weighted:
+        weight = criterion.pos_weight
+        assert isinstance(weight, torch.Tensor)
+        assert weight.is_floating_point()
+        assert weight.device == targets.device
+        assert weight.shape == (2,)
+        expected = torch.tensor([3.0, 1.0 / 3.0], dtype=torch.float64)
+        torch.testing.assert_close(weight.double(), expected, rtol=1e-6, atol=0.0)
+    else:
+        assert criterion.pos_weight is None
+
+    logits = torch.zeros_like(targets, dtype=torch.float32)
+    loss = criterion(logits, targets.float())
+    assert isinstance(loss, torch.Tensor)
+    assert loss.is_floating_point()
+    assert loss.shape == ()
+    assert loss.item() == pytest.approx(math.log(2), rel=1e-6)
