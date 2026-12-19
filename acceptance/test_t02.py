@@ -739,7 +739,7 @@ def test_c3_validate_each_call_after_valid_input(build_loss, weighted, invalid):
         assert criterion.pos_weight is None
 
 
-@pytest.mark.parametrize('dtype', [torch.int64, torch.float32])
+@pytest.mark.parametrize('dtype', [torch.int64, torch.float32, torch.float16, torch.bfloat16, torch.float64, torch.int32, torch.int16, torch.int8, torch.uint8])
 @pytest.mark.parametrize(
     ('n_rows', 'positive_counts', 'expected_ratios'),
     [
