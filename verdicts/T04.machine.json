@@ -1,0 +1,25 @@
+{
+  "ticket": "T04",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T04",
+  "lock_commit": "823ce793b6c97d1f80c9aab2c11a5e5ff5290947",
+  "spec_check": "pass",
+  "expected_tests": 94,
+  "executed": {
+    "tests": 94,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmpevnniwkh\\junit.xml acceptance/test_t04.py",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 76%]\n......................                                                   [100%]\n94 passed in 1.11s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-19T11:19:50+00:00"
+}

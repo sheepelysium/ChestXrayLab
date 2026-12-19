@@ -1,0 +1,266 @@
+{
+  "ticket": "T04",
+  "verdict": "pass",
+  "reasons": [],
+  "tests": [
+    "acceptance/test_t04.py"
+  ],
+  "fingerprint": "782503af0f66ac4c4247e8e4d215ba4132319abf5f55fa0c4a617a975ed52f62",
+  "verifier": "codex_review",
+  "checked_at": "2026-12-19T11:15:51+00:00",
+  "summary": "三條驗收標準的數值與測試預期均正確，盲寫例子也沒有發現結果衝突。唯一待確認的是 val 資料來源的把關責任，依目前函式簽名與專案規格，原意應是由呼叫端負責。",
+  "issues": [
+    {
+      "type": "ambiguous",
+      "severity": "question",
+      "where": "tickets/T04.md:6、10、14；acceptance/test_t04.py:174-195、436-462",
+      "detail": "背景要求 validation_thresholds 只傳 val 資料，但正式介面只有 targets 和 scores，無法從兩個數值矩陣辨識資料來源。驗收標準與測試均未明定由誰防止 train 或 test 資料被拿來選閾值。這會影響後續評估流程的責任分工。",
+      "suggestion": "確認是否由呼叫端負責。建議將 tickets/T04.md 第 6 行的「validation_thresholds 只傳 val 資料」改為「呼叫端須確保僅將 val 資料傳入 validation_thresholds；函式只驗證矩陣內容，不辨識資料集來源。禁止使用 train 或 test 決定閾值。」並在第 10 行補充此責任分工。",
+      "evidence": ""
+    }
+  ],
+  "downgraded": 0,
+  "examples": [
+    {
+      "criterion": "1. targets=[[1,0],[0,1],[1,0],[0,1]]、scores=[[0.9,0.9],[0.8,0.8],[0.7,0.7],[0.1,0.1]]，逐欄 AUROC 為 [0.75,0.25]、AUPRC 為 [5/6,1/2]、盛行率 [0.5,0.5]，macro 依次為 0.5、2/3。",
+      "input": "summarize(np.array([[1,0],[0,1],[1,0],[0,1]]), np.array([[0.9,0.9],[0.8,0.8],[0.7,0.7],[0.1,0.1]]))",
+      "expected": "{\"auroc\":[0.75,0.25],\"auprc\":[0.8333333333333333,0.5],\"prevalence\":[0.5,0.5],\"macro_auroc\":0.5,\"macro_auprc\":0.6666666666666666}",
+      "test": "acceptance/test_t04.py::test_c1_per_class_and_macro_metrics"
+    },
+    {
+      "criterion": "2. 一欄有五個陽性分數 0.9、0.8、0.7、0.6、0.1，兩個陰性 0.6、0.2 時閾值為 0.6，sensitivity 0.8，specificity 0.5。同一矩陣另一欄同樣標籤但五個陽性都是 0.4、兩陰性都是 0.3 時，第二欄閾值 0.4，兩項比率皆為 1。",
+      "input": "validation_thresholds(np.array([[1,1]]*5+[[0,0]]*2), np.array([[0.9,0.4],[0.8,0.4],[0.7,0.4],[0.6,0.4],[0.1,0.4],[0.6,0.3],[0.2,0.3]]))",
+      "expected": "{\"threshold\":[0.6,0.4],\"sensitivity\":[0.8,1.0],\"specificity\":[0.5,1.0]}，閾值須精確等於觀察值，與閾值同分的樣本全部判陽。",
+      "test": "acceptance/test_t04.py::test_c2_original_thresholds_are_exact_and_reproducible[original-ties]"
+    },
+    {
+      "criterion": "3. 兩個函式都拒絕形狀不符、一維、空矩陣、非二元標籤、越界或非有限分數、全陽及全陰欄，拋 ValueError。",
+      "input": "summarize(np.array([[1],[0],[1]]), np.array([[0.9],[0.2]]))",
+      "expected": "拋出 ValueError，因兩個矩陣的樣本數不同。",
+      "test": "acceptance/test_t04.py::test_c3_reject_invalid_shapes[different-row-count-summarize]"
+    },
+    {
+      "criterion": "3. 兩個函式都拒絕形狀不符、一維、空矩陣、非二元標籤、越界或非有限分數、全陽及全陰欄，拋 ValueError。",
+      "input": "validation_thresholds(np.array([[1,0],[0,1],[1,0]]), np.array([[0.9,0.2],[0.3,0.8],[0.7,1.0001]]))",
+      "expected": "拋出 ValueError，因第二欄含有超過機率上界 1 的分數。",
+      "test": "acceptance/test_t04.py::test_c3_reject_invalid_scores[slightly-above-one-validation_thresholds]"
+    },
+    {
+      "criterion": "3. 兩個函式都拒絕形狀不符、一維、空矩陣、非二元標籤、越界或非有限分數、全陽及全陰欄，拋 ValueError。",
+      "input": "summarize(np.array([[1,0],[0,0],[1,0],[0,0]]), np.array([[0.9,0.2],[0.3,0.8],[0.7,0.4],[0.1,0.6]]))",
+      "expected": "整次呼叫拋出 ValueError，因第二欄全部為陰性，即使第一欄有效也不可回傳部分結果。",
+      "test": "acceptance/test_t04.py::test_c3_reject_any_single_label_column[1-all-negative-summarize]"
+    }
+  ],
+  "blind": {
+    "examples": [
+      {
+        "situation": "summarize：兩個類別，一欄完美排序，另一欄完全反向排序，且盛行率不同",
+        "input": "targets=np.array([[1,0],[0,1],[0,1]]), scores=np.array([[0.9,0.9],[0.5,0.5],[0.1,0.1]])",
+        "expected": "{\"auroc\":[1.0,0.0],\"auprc\":[1.0,0.5833333333333333],\"prevalence\":[0.3333333333333333,0.6666666666666666],\"macro_auroc\":0.5,\"macro_auprc\":0.7916666666666666}",
+        "basis": "summarize 回傳 dict，鍵 auroc、auprc、prevalence 對應依欄序的 float list，macro_auroc、macro_auprc 為 float。AUPRC 採 average precision。"
+      },
+      {
+        "situation": "summarize：一般混合排序，驗證 AUPRC 採 average precision",
+        "input": "targets=np.array([[1],[0],[1],[0]]), scores=np.array([[0.9],[0.8],[0.7],[0.6]])",
+        "expected": "{\"auroc\":[0.75],\"auprc\":[0.8333333333333333],\"prevalence\":[0.5],\"macro_auroc\":0.75,\"macro_auprc\":0.8333333333333333}",
+        "basis": "欄位為類別。AUPRC 採 average precision。"
+      },
+      {
+        "situation": "summarize：所有分數相同，正負標籤皆存在",
+        "input": "targets=np.array([[1],[0],[0],[0]]), scores=np.array([[0.5],[0.5],[0.5],[0.5]])",
+        "expected": "{\"auroc\":[0.5],\"auprc\":[0.25],\"prevalence\":[0.25],\"macro_auroc\":0.5,\"macro_auprc\":0.25}",
+        "basis": "summarize 回傳逐欄 auroc、auprc、prevalence 及 macro 指標。AUPRC 採 average precision。"
+      },
+      {
+        "situation": "兩函式：合法機率剛好位於下界 0 和上界 1，且只有一個欄位、兩種標籤",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[1.0],[0.0]])，validation_thresholds 使用此 val 資料",
+        "expected": "summarize 回傳 {\"auroc\":[1.0],\"auprc\":[1.0],\"prevalence\":[0.5],\"macro_auroc\":1.0,\"macro_auprc\":1.0}；validation_thresholds 回傳 {\"threshold\":[1.0],\"sensitivity\":[1.0],\"specificity\":[1.0]}。",
+        "basis": "輸入等形狀的二維非空 numpy array，欄位為類別，targets 為 0/1，scores 為 [0,1] 有限機率。以 >= 判陽，取各欄 sensitivity 至少 0.80 的最高觀察值。"
+      },
+      {
+        "situation": "兩函式：合法機率位於下界稍上方及上界稍下方",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[0.9999],[0.0001]])，validation_thresholds 使用此 val 資料",
+        "expected": "summarize 回傳 {\"auroc\":[1.0],\"auprc\":[1.0],\"prevalence\":[0.5],\"macro_auroc\":1.0,\"macro_auprc\":1.0}；validation_thresholds 回傳 {\"threshold\":[0.9999],\"sensitivity\":[1.0],\"specificity\":[1.0]}。",
+        "basis": "scores 為 [0,1] 有限機率。取各欄 sensitivity 至少 0.80 的最高觀察值。"
+      },
+      {
+        "situation": "validation_thresholds：敏感度剛好達到 0.80，較高候選值低於門檻，較低候選值高於門檻",
+        "input": "val targets=np.array([[1],[1],[1],[1],[1],[0],[0]]), scores=np.array([[0.9],[0.8],[0.7],[0.6],[0.5],[0.65],[0.3]])",
+        "expected": "{\"threshold\":[0.6],\"sensitivity\":[0.8],\"specificity\":[0.5]}。候選值 0.65 的敏感度為 0.6，候選值 0.6 的敏感度為 0.8，候選值 0.5 的敏感度為 1.0，因此選 0.6。",
+        "basis": "以 >= 判陽，取各欄 sensitivity 至少 0.80 的最高觀察值。"
+      },
+      {
+        "situation": "validation_thresholds：敏感度略低於 0.80 的候選值不可採用",
+        "input": "val targets=np.array([[1]]*19+[[0]]), scores=np.array([[0.9]]*15+[[0.8]]+[[0.7]]*3+[[0.85]])",
+        "expected": "{\"threshold\":[0.8],\"sensitivity\":[0.8421052631578947],\"specificity\":[0.0]}。候選值 0.9 的敏感度為 15/19，約 0.78947，低於 0.80。",
+        "basis": "取各欄 sensitivity 至少 0.80 的最高觀察值，保留同分。"
+      },
+      {
+        "situation": "validation_thresholds：最高可行候選值的敏感度略高於 0.80",
+        "input": "val targets=np.array([[1]]*21+[[0]]), scores=np.array([[0.9]]*16+[[0.8]]+[[0.7]]*4+[[0.1]])",
+        "expected": "{\"threshold\":[0.8],\"sensitivity\":[0.8095238095238095],\"specificity\":[1.0]}。候選值 0.9 的敏感度為 16/21，候選值 0.8 的敏感度為 17/21。",
+        "basis": "取各欄 sensitivity 至少 0.80 的最高觀察值，保留同分。"
+      },
+      {
+        "situation": "validation_thresholds：正例數太少，無法恰好取得 0.80，必須取敏感度 1.0",
+        "input": "val targets=np.array([[1],[1],[1],[0]]), scores=np.array([[0.9],[0.8],[0.4],[0.5]])",
+        "expected": "{\"threshold\":[0.4],\"sensitivity\":[1.0],\"specificity\":[0.0]}",
+        "basis": "取各欄 sensitivity 至少 0.80 的最高觀察值。"
+      },
+      {
+        "situation": "validation_thresholds：分數分別低於、等於及高於選定閾值，等於閾值的正負例都判陽",
+        "input": "val targets=np.array([[1],[1],[1],[1],[1],[0],[0],[0]]), scores=np.array([[0.9],[0.8],[0.7],[0.6],[0.2],[0.5999],[0.6],[0.6001]])",
+        "expected": "{\"threshold\":[0.6],\"sensitivity\":[0.8],\"specificity\":[0.3333333333333333]}。分數 0.5999 判陰，0.6 和 0.6001 判陽。",
+        "basis": "以 >= 判陽，取各欄 sensitivity 至少 0.80 的最高觀察值，保留同分。"
+      },
+      {
+        "situation": "validation_thresholds：多個正例同分，敏感度直接從 0.60 跳到 1.00",
+        "input": "val targets=np.array([[1],[1],[1],[1],[1],[0],[0]]), scores=np.array([[0.9],[0.8],[0.7],[0.6],[0.6],[0.6],[0.2]])",
+        "expected": "{\"threshold\":[0.6],\"sensitivity\":[1.0],\"specificity\":[0.5]}。分數為 0.6 的兩個正例及一個負例全部判陽。",
+        "basis": "以 >= 判陽，取各欄 sensitivity 至少 0.80 的最高觀察值，保留同分。"
+      },
+      {
+        "situation": "validation_thresholds：所有分數相同，只有一個候選閾值",
+        "input": "val targets=np.array([[1],[0],[0],[1]]), scores=np.array([[0.5],[0.5],[0.5],[0.5]])",
+        "expected": "{\"threshold\":[0.5],\"sensitivity\":[1.0],\"specificity\":[0.0]}",
+        "basis": "以 >= 判陽，取各欄 sensitivity 至少 0.80 的最高觀察值，保留同分。"
+      },
+      {
+        "situation": "validation_thresholds：只有機率下界 0 能達到敏感度要求",
+        "input": "val targets=np.array([[1],[0]]), scores=np.array([[0.0],[1.0]])",
+        "expected": "{\"threshold\":[0.0],\"sensitivity\":[1.0],\"specificity\":[0.0]}",
+        "basis": "scores 為 [0,1] 有限機率。以 >= 判陽，取各欄 sensitivity 至少 0.80 的最高觀察值。"
+      },
+      {
+        "situation": "validation_thresholds：兩個類別分別選取不同閾值，輸出保留原始欄序",
+        "input": "val targets=np.array([[1,0],[1,1],[1,1],[1,0],[1,0],[0,1],[0,0]]), scores=np.array([[0.9,0.8],[0.8,0.7],[0.7,0.6],[0.6,0.4],[0.5,0.2],[0.65,0.5],[0.3,0.1]])",
+        "expected": "{\"threshold\":[0.6,0.5],\"sensitivity\":[0.8,1.0],\"specificity\":[0.5,0.75]}",
+        "basis": "取各欄 sensitivity 至少 0.80 的最高觀察值，保留同分。回傳 dict，鍵 threshold、sensitivity、specificity 各為依欄序的 float list。"
+      },
+      {
+        "situation": "兩函式：scores 低於機率下界",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[0.9],[-0.0001]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "scores 為 [0,1] 有限機率。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：scores 高於機率上界",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[1.0001],[0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "scores 為 [0,1] 有限機率。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：scores 包含 NaN",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[np.nan],[0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "scores 為 [0,1] 有限機率。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：scores 包含正無窮大",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[np.inf],[0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "scores 為 [0,1] 有限機率。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：scores 包含負無窮大",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[0.9],[-np.inf]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "scores 為 [0,1] 有限機率。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：targets 包含小於 0 的標籤",
+        "input": "targets=np.array([[1],[0],[-1]]), scores=np.array([[0.9],[0.1],[0.3]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "targets 為 0/1。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：targets 包含大於 1 的標籤",
+        "input": "targets=np.array([[1],[0],[2]]), scores=np.array([[0.9],[0.1],[0.3]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "targets 為 0/1。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：targets 包含介於 0 和 1 之間的非二元標籤",
+        "input": "targets=np.array([[1],[0],[0.5]]), scores=np.array([[0.9],[0.1],[0.3]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "targets 為 0/1。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：唯一欄位全部為負例",
+        "input": "targets=np.array([[0],[0],[0]]), scores=np.array([[0.9],[0.5],[0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：唯一欄位全部為正例",
+        "input": "targets=np.array([[1],[1],[1]]), scores=np.array([[0.9],[0.5],[0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：多欄中僅第二欄全部為負例",
+        "input": "targets=np.array([[1,0],[0,0],[1,0]]), scores=np.array([[0.9,0.8],[0.2,0.3],[0.7,0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError，整次呼叫失敗。",
+        "basis": "兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：多欄中僅第一欄全部為正例",
+        "input": "targets=np.array([[1,0],[1,1],[1,0]]), scores=np.array([[0.9,0.8],[0.2,0.3],[0.7,0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError，整次呼叫失敗。",
+        "basis": "兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：只有一筆樣本，每欄都只能有一種標籤",
+        "input": "targets=np.array([[1,0]]), scores=np.array([[0.9,0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：零筆樣本，形狀為 (0,2)",
+        "input": "targets=np.empty((0,2)), scores=np.empty((0,2))",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "輸入等形狀的二維非空 numpy array。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：零個類別，形狀為 (2,0)",
+        "input": "targets=np.empty((2,0)), scores=np.empty((2,0))",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "輸入等形狀的二維非空 numpy array。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：輸入是一維陣列",
+        "input": "targets=np.array([1,0]), scores=np.array([0.9,0.1])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "輸入等形狀的二維非空 numpy array。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：輸入是三維陣列",
+        "input": "targets=np.array([[[1]],[[0]]]), scores=np.array([[[0.9]],[[0.1]]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "輸入等形狀的二維非空 numpy array。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：targets 和 scores 的樣本數不同",
+        "input": "targets=np.array([[1],[0]]), scores=np.array([[0.9],[0.1],[0.5]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "輸入等形狀的二維非空 numpy array。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：targets 和 scores 的類別數不同",
+        "input": "targets=np.array([[1,0],[0,1]]), scores=np.array([[0.9],[0.1]])",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "輸入等形狀的二維非空 numpy array。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      },
+      {
+        "situation": "兩函式：輸入為 Python 巢狀 list，未使用 numpy array",
+        "input": "targets=[[1],[0]], scores=[[0.9],[0.1]]",
+        "expected": "summarize 和 validation_thresholds 均拋出 ValueError。",
+        "basis": "輸入等形狀的二維非空 numpy array。兩函式都對無效輸入及任一單一標籤欄拋 ValueError。"
+      }
+    ],
+    "open_questions": [
+      "「validation_thresholds 只傳 val 資料」是由呼叫端負責確保資料來源，還是函式需要辨識並拒絕 train 或 test 資料？目前函式簽名只有 targets 和 scores，未提供資料集身分。"
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "ticket": "T04",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 逐欄 AUROC、AUPRC、盛行率及 macro 指標符合指定數值。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t04.py",
+      "exit_code": 0,
+      "output_summary": "8 個 test_c1_* 案例全部通過，涵蓋指定數值、不同盛行率、等權平均、獨立多標籤、欄序、同分、14 欄與單欄。"
+    },
+    {
+      "criterion": "2. 逐欄選取 sensitivity 至少 0.80 的最高觀察閾值，保留同分並回報實際 sensitivity、specificity。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t04.py",
+      "exit_code": 0,
+      "output_summary": "28 個 test_c2_* 案例全部通過，涵蓋指定閾值、同分、0.80 界線、相鄰浮點數、不同陽性數量、欄序及實際敏感度與特異度。"
+    },
+    {
+      "criterion": "3. 兩個函式均對形狀不符、一維、空矩陣、非二元標籤、越界或非有限分數、全陽及全陰欄拋出 ValueError。",
+      "status": "pass",
+      "command": ".venv/Scripts/python.exe -m pytest -p no:cacheprovider -v -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t04.py",
+      "exit_code": 0,
+      "output_summary": "58 個 test_c3_* 參數化案例全部通過，兩個函式均正確拒絕指定無效輸入及巢狀串列。"
+    }
+  ],
+  "summary": "機械驗收通過，獨立執行鎖定合成測試共 94 項全部通過，耗時 1.18 秒，exit code 0。accept/T04 與機械驗收記錄的提交一致，鎖定測試及設定無差異。逐條核對票券、測試與實作，未發現規格矛盾、測試環境偵測、答案硬編碼或受保護流程異動。acceptance_modified 與 watch_changed 均為空。未修改專案檔案、啟動訓練或評估官方 test。"
+}
