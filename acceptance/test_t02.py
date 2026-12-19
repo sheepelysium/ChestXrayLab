@@ -17,6 +17,9 @@ import torch
 def build_loss(monkeypatch):
     """分別監控正式模組首次載入與每次工廠呼叫，包括例外路徑。"""
     import huggingface_hub
+    import safetensors
+    import safetensors.torch
+    import safetensors.numpy
     import numpy as np
     import pandas as pd
     from PIL import Image
@@ -48,6 +51,11 @@ def build_loss(monkeypatch):
         (torch.utils.data.DataLoader, '__init__'),
         (torch, 'load'),
         (torch, 'from_file'),
+        (safetensors, 'safe_open'),
+        (safetensors.torch, 'safe_open'),
+        (safetensors.torch, 'load_file'),
+        (safetensors.numpy, 'safe_open'),
+        (safetensors.numpy, 'load_file'),
         (torch.UntypedStorage, 'from_file'),
         (torch.storage.TypedStorage, 'from_file'),
         (np, 'memmap'),
@@ -812,3 +820,61 @@ def test_c1_extreme_ratios_across_call_and_row_order(build_loss, dtype, rare_fir
             assert loss.shape == ()
             expected_loss = math.fsum(expected_ratios) * math.log1p(math.exp(1.25)) / len(expected_ratios)
             assert loss.item() == pytest.approx(expected_loss, rel=1e-6, abs=0.0)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+@pytest.mark.parametrize(
+    'values',
+    [
+        pytest.param([[0, 0], [1, 1], [0, 2], [1, 0]], id='last-column-two-interior-sum'),
+        pytest.param([[0, 1], [1, 0], [0, float('nan')]], id='last-column-nan'),
+        pytest.param(
+            [[0, 1, 0], [1, 0, 1], [0, 0.5, 1], [1, 1, 0]],
+            id='middle-column-fraction',
+        ),
+    ],
+)
+def test_c3_reject_invalid_middle_and_last_column_examples(build_loss, weighted, values):
+    """驗收標準 3：兩模式均拒絕末欄的 2、NaN 及中間欄的 0.5，並保留原始標籤。"""
+    targets = torch.tensor(values)
+    original = targets.clone()
+    with pytest.raises(ValueError):
+        build_loss(targets, weighted=weighted)
+    _assert_targets_unchanged(targets, original)
+
+
+@pytest.mark.parametrize('weighted', [False, True])
+@pytest.mark.parametrize(
+    ('invalid', 'dtype'),
+    [
+        pytest.param(-1, torch.int64, id='integer-negative'),
+        pytest.param(2, torch.int64, id='integer-two'),
+        pytest.param(-1.0, torch.float32, id='float-negative'),
+        pytest.param(2.0, torch.float32, id='float-two'),
+        pytest.param(0.5, torch.float32, id='fraction'),
+        pytest.param(float('nan'), torch.float32, id='nan'),
+        pytest.param(float('inf'), torch.float32, id='positive-infinity'),
+        pytest.param(float('-inf'), torch.float32, id='negative-infinity'),
+        pytest.param(-2.0**-23, torch.float32, id='just-below-zero'),
+        pytest.param(2.0**-23, torch.float32, id='just-above-zero'),
+        pytest.param(1.0 - 2.0**-24, torch.float32, id='just-below-one'),
+        pytest.param(1.0 + 2.0**-23, torch.float32, id='just-above-one'),
+        pytest.param(math.nextafter(1.0, 0.0), torch.float64, id='float64-below-one'),
+        pytest.param(math.nextafter(1.0, 2.0), torch.float64, id='float64-above-one'),
+    ],
+)
+@pytest.mark.parametrize('column', range(14), ids=lambda col: f'column-{col}')
+def test_c3_reject_invalid_label_at_every_position(build_loss, weighted, invalid, dtype, column):
+    """驗收標準 3：兩模式逐一拒絕十四欄各列的非二元、邊界偏差及非有限值，且輸入不變。"""
+    # 每欄原有三個正類與三個負類，單一 2 或 -1 不會讓欄總和落在 0 或列數。
+    baseline = torch.tensor(
+        [[(row + col) % 2 for col in range(14)] for row in range(6)],
+        dtype=dtype,
+    )
+    for row in range(baseline.shape[0]):
+        targets = baseline.clone()
+        targets[row, column] = invalid
+        original = targets.clone()
+        with pytest.raises(ValueError):
+            build_loss(targets, weighted=weighted)
+        _assert_targets_unchanged(targets, original)
