@@ -78,6 +78,7 @@ def _backward(model):
     logits = model(pixels)
     logits.sum().backward()
     _assert_effective_head(model)
+    _t03_all_initial_branches(model)
 
 
 def _assert_effective_head(model):
@@ -252,6 +253,8 @@ def test_c3_lora_targets_configuration_optimizer_and_gradients(
     model.zero_grad(set_to_none=True)
     logits = model(pixels)
     logits.sum().backward()
+    _assert_effective_head(model)
+    _t03_all_initial_branches(model)
 
     for parameter in (*head, *adapters):
         assert parameter.grad is not None
@@ -471,6 +474,7 @@ def test_c2_full_preserves_mode_and_accepts_valid_options(
     original = tuple(model.backbone.parameters())
     expected = {id(p): head_lr for p in head}
     expected.update({id(p): backbone_lr for p in original})
+    initial_reference = deepcopy(model)
     optimizer = configure_strategy(
         model, 'full', head_lr=head_lr, backbone_lr=backbone_lr, **options
     )
@@ -481,6 +485,7 @@ def test_c2_full_preserves_mode_and_accepts_valid_options(
     assert {id(p) for p in model.backbone.parameters()} == {id(p) for p in original}
     _assert_trainable(model, expected)
     _assert_optimizer(optimizer, expected)
+    _t03_full_reference_gradients(model, initial_reference)
 
 
 @pytest.mark.parametrize('training', [True, False], ids=['train', 'eval'])
@@ -796,6 +801,7 @@ def test_c2_full_open_interval_preserves_parameter_groups(
     original = tuple(model.backbone.parameters())
     expected = {id(p): HEAD_LR for p in head}
     expected.update({id(p): backbone_lr for p in original})
+    initial_reference = deepcopy(model)
     optimizer = configure_strategy(
         model, 'full', head_lr=HEAD_LR, backbone_lr=backbone_lr, **options
     )
@@ -806,6 +812,7 @@ def test_c2_full_open_interval_preserves_parameter_groups(
     assert {id(p) for p in model.backbone.parameters()} == {id(p) for p in original}
     _assert_trainable(model, expected)
     _assert_optimizer(optimizer, expected)
+    _t03_full_reference_gradients(model, initial_reference)
 
 
 @pytest.mark.parametrize(('training', 'backbone_lr', 'options'), _T03_OPEN_INTERVAL_CASES)
@@ -1849,6 +1856,7 @@ def _t03_check_preserved_weights(model, strategy, training, options):
     original_head = _t03_original_weight_snapshot(model.head)
     assert original_backbone and original_head
     sites = _t03_projection_sites(model) if strategy == 'lora' else ()
+    initial_reference = deepcopy(model)
     optimizer = configure_strategy(
         model, strategy, head_lr=HEAD_LR, backbone_lr=BACKBONE_LR, **options
     )
@@ -1886,6 +1894,11 @@ def _t03_check_preserved_weights(model, strategy, training, options):
             expected.update({id(p): BACKBONE_LR for _, _, p, _ in original_backbone})
         _assert_trainable(model, expected)
         _assert_optimizer(optimizer, expected)
+    if strategy == 'full':
+        _t03_full_reference_gradients(model, initial_reference)
+    else:
+        model.train()
+        _backward(model)
 
 
 @pytest.mark.parametrize('model', [1, 2], indirect=True)
@@ -2182,6 +2195,7 @@ def _t03_check_nextafter_success(model, strategy, head_lr, training, upper):
     head = _t03_original_weight_snapshot(model.head)
     assert original and head
     sites = _t03_projection_sites(model) if strategy == 'lora' else ()
+    initial_reference = deepcopy(model)
     optimizer = configure_strategy(
         model, strategy, head_lr=head_lr, backbone_lr=backbone_lr
     )
@@ -2232,6 +2246,11 @@ def _t03_check_nextafter_success(model, strategy, head_lr, training, upper):
                 torch.count_nonzero(a).item() > 0
                 or torch.count_nonzero(b).item() > 0
             ), (path, name, '初始化後 A/B 梯度均為零')
+    if strategy == 'full':
+        _t03_full_reference_gradients(model, initial_reference)
+    else:
+        model.train()
+        _backward(model)
 
 
 @pytest.mark.parametrize(('head_lr', 'training'), _T03_NEXTAFTER_SCALES)
@@ -2270,3 +2289,65 @@ def test_c4_nextafter_invalid_rates_preserve_model(
         model, monkeypatch, strategy, True,
         head_lr=head_lr, backbone_lr=backbone_lr,
     )
+
+
+def _t03_full_reference_gradients(model, reference):
+    """比對 full 與設定前獨立參考模型的輸出及逐參數梯度。"""
+    assert reference is not model
+    pixels = _t03_asymmetric_tensor(torch.empty(2, 3, 28, 28), 42, 1.0)
+    reference.train()
+    reference.zero_grad(set_to_none=True)
+    expected_logits = reference(pixels.clone())
+    assert isinstance(expected_logits, torch.Tensor)
+    assert torch.isfinite(expected_logits).all()
+    coefficients = _t03_asymmetric_tensor(expected_logits, 73, 1.0)
+    (expected_logits * coefficients).sum().backward()
+    _assert_effective_head(reference)
+
+    model.train()
+    model.zero_grad(set_to_none=True)
+    logits = model(pixels.clone())
+    assert isinstance(logits, torch.Tensor)
+    assert torch.isfinite(logits).all()
+    torch.testing.assert_close(logits, expected_logits, rtol=1e-5, atol=1e-8)
+    (logits * coefficients).sum().backward()
+    _assert_effective_head(model)
+
+    expected = dict(reference.named_parameters())
+    actual = dict(model.named_parameters())
+    assert set(actual) == set(expected)
+    backbone_nonzero = False
+    for name, parameter in expected.items():
+        current = actual[name]
+        assert current is not parameter, name
+        assert (current.grad is None) == (parameter.grad is None), name
+        if parameter.grad is None:
+            continue
+        _assert_gradients((parameter, current))
+        assert torch.isfinite(parameter.grad).all(), name
+        assert torch.isfinite(current.grad).all(), name
+        torch.testing.assert_close(
+            current.grad, parameter.grad, rtol=1e-5, atol=1e-8
+        )
+        if name.startswith('backbone.') and torch.count_nonzero(parameter.grad).item() > 0:
+            assert torch.count_nonzero(current.grad).item() > 0, name
+            backbone_nonzero = True
+    assert backbone_nonzero, '骨幹至少須有一個非零梯度'
+
+
+def _t03_all_initial_branches(model):
+    """檢查既有反向傳播產生的每對 LoRA 初始梯度。"""
+    for path, layer in model.named_modules():
+        if not isinstance(layer, LoraLayer):
+            continue
+        assert set(layer.lora_A) == set(layer.lora_B), path
+        for key in layer.lora_A:
+            a = layer.lora_A[key].weight
+            b = layer.lora_B[key].weight
+            _assert_gradients((a, b))
+            assert torch.isfinite(a.grad).all(), (path, key, 'A')
+            assert torch.isfinite(b.grad).all(), (path, key, 'B')
+            assert (
+                torch.count_nonzero(a.grad).item() > 0
+                or torch.count_nonzero(b.grad).item() > 0
+            ), (path, key, '初始化後 A/B 梯度均為零')
