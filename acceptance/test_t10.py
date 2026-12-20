@@ -209,3 +209,62 @@ def test_c3_no_comparable_batchnorm_rejected_before_forward(untracked):
     if untracked:
         model.append(nn.BatchNorm2d(3, track_running_stats=False))
     _assert_rejected_before_forward(model, _images())
+
+
+
+@pytest.mark.parametrize(
+    'case',
+    [
+        'non_tensor',
+        'non_cpu',
+        'wrong_dtype',
+        'wrong_rank',
+        'wrong_batch',
+        'wrong_channels',
+        'empty_height',
+        'empty_width',
+        'nan',
+        'infinity',
+        'no_batchnorm',
+        'untracked_only',
+    ],
+)
+def test_c3_validation_raises_value_error_without_forward(case):
+    """驗收標準 3：直接核對輸入拒絕條件及前向執行順序。"""
+    model = _model()
+    images = _images()
+    if case == 'non_tensor':
+        images = None
+    elif case == 'non_cpu':
+        images = torch.empty_like(images, device='meta')
+    elif case == 'wrong_dtype':
+        images = images.half()
+    elif case == 'wrong_rank':
+        images = images.flatten(2)
+    elif case == 'wrong_batch':
+        images = images[:16]
+    elif case == 'wrong_channels':
+        images = images[:, :2]
+    elif case == 'empty_height':
+        images = images[:, :, :0, :]
+    elif case == 'empty_width':
+        images = images[:, :, :, :0]
+    elif case == 'nan':
+        images[17, 1, 0, 1] = float('nan')
+    elif case == 'infinity':
+        images[17, 1, 0, 1] = float('inf')
+    elif case == 'no_batchnorm':
+        model = nn.Sequential(nn.Identity())
+    elif case == 'untracked_only':
+        model = nn.Sequential(nn.Sequential(nn.BatchNorm2d(3, track_running_stats=False)))
+
+    calls = []
+
+    def record_forward(module, args):
+        calls.append(module)
+
+    for layer in model.modules():
+        layer.register_forward_pre_hook(record_forward)
+    with pytest.raises(ValueError):
+        compare_batches(model, images)
+    assert calls == []
