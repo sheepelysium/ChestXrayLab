@@ -220,3 +220,43 @@ outputs = ["reports/runs/m5_rad_lora_224/history.json", "reports/runs/m5_rad_lor
            "checkpoints/m5_rad_lora_224/best.pt", "checkpoints/m5_rad_lora_224/val_probs.npy"]
 heartbeat_seconds = 15
 timeout_seconds = 86400
+
+[jobs.m5_rad_lora_518_single]
+script = "scripts/12_rad_lora.py"
+args = ["m5_rad_lora_518_single"]
+tests = ["tests/test_rad_lora.py", "acceptance/test_t11.py",
+         "tests/test_train_step.py", "tests/test_training_pipeline.py", "tests/test_linear_probe.py",
+         "tests/test_weighted_job.py", "acceptance/test_t02.py", "acceptance/test_t03.py",
+         "acceptance/test_t04.py", "acceptance/test_t07.py",
+         "tests/test_m4_preflight.py", "tests/test_m4_job.py", "acceptance/test_t09.py"]
+home_only = true
+inputs = ["scripts/07_train_weighted_probe.py", "scripts/m4_preflight.py",
+          "src/chestxraylab/train.py", "src/chestxraylab/train_step.py", "src/chestxraylab/dataset.py",
+          "src/chestxraylab/transforms.py", "src/chestxraylab/models.py", "src/chestxraylab/evaluation.py",
+          "src/chestxraylab/losses.py", "src/chestxraylab/lora.py", "src/chestxraylab/data.py",
+          "src/chestxraylab/split.py", "src/chestxraylab/cache.py", "data/splits/split_v1.csv",
+          "data/splits/split_v1.sha256", "uv.lock"]
+outputs = ["reports/runs/m5_rad_lora_518_single/history.json", "reports/runs/m5_rad_lora_518_single/curves.png",
+           "checkpoints/m5_rad_lora_518_single/best.pt", "checkpoints/m5_rad_lora_518_single/val_probs.npy"]
+heartbeat_seconds = 15
+timeout_seconds = 86400
+
+[jobs.m5_rad_lora_224_single]
+script = "scripts/12_rad_lora.py"
+args = ["m5_rad_lora_224_single"]
+tests = ["tests/test_rad_lora.py", "acceptance/test_t11.py",
+         "tests/test_train_step.py", "tests/test_training_pipeline.py", "tests/test_linear_probe.py",
+         "tests/test_weighted_job.py", "acceptance/test_t02.py", "acceptance/test_t03.py",
+         "acceptance/test_t04.py", "acceptance/test_t07.py",
+         "tests/test_m4_preflight.py", "tests/test_m4_job.py", "acceptance/test_t09.py"]
+home_only = true
+inputs = ["scripts/07_train_weighted_probe.py", "scripts/m4_preflight.py",
+          "src/chestxraylab/train.py", "src/chestxraylab/train_step.py", "src/chestxraylab/dataset.py",
+          "src/chestxraylab/transforms.py", "src/chestxraylab/models.py", "src/chestxraylab/evaluation.py",
+          "src/chestxraylab/losses.py", "src/chestxraylab/lora.py", "src/chestxraylab/data.py",
+          "src/chestxraylab/split.py", "src/chestxraylab/cache.py", "data/splits/split_v1.csv",
+          "data/splits/split_v1.sha256", "uv.lock"]
+outputs = ["reports/runs/m5_rad_lora_224_single/history.json", "reports/runs/m5_rad_lora_224_single/curves.png",
+           "checkpoints/m5_rad_lora_224_single/best.pt", "checkpoints/m5_rad_lora_224_single/val_probs.npy"]
+heartbeat_seconds = 15
+timeout_seconds = 86400

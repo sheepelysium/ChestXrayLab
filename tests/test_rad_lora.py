@@ -52,3 +52,24 @@ def test_rad_isolation():
         for other, value in jobs.items():
             if name != other:
                 assert set(value["outputs"]).isdisjoint(rule["outputs"])
+
+
+@pytest.mark.parametrize(("normal", "single"), [(job.B, job.LOW_B), (job.C, job.LOW_C)])
+def test_single_process_recovery(normal, single):
+    probe = TrainConfig("weighted_probe", weighted=True)
+    ref = {
+        "config": asdict(replace(probe, name="m4_lora", strategy="lora")),
+        "micro_batch_size": 16,
+    }
+    before, options = job.experiment(normal, probe, ref)
+    after, new_options = job.experiment(single, probe, ref)
+    assert after == replace(before, name=single, workers=0)
+    assert new_options == {k: v for k, v in options.items() if k != "prefetch_factor"}
+    jobs = tomllib.loads((Path(__file__).parents[1] / "ai-flow.toml").read_text("utf8"))["jobs"]
+    rule = jobs[single]
+    assert rule["home_only"] and rule["args"] == [single]
+    assert rule["tests"] == jobs[normal]["tests"]
+    assert rule["outputs"] == [p.replace(normal, single) for p in jobs[normal]["outputs"]]
+    for other, value in jobs.items():
+        if single != other:
+            assert set(value["outputs"]).isdisjoint(rule["outputs"])

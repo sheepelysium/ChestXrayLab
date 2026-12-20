@@ -14,8 +14,11 @@ RAD = "microsoft/rad-dino"
 WARNING = "預訓練看過全部 NIH 影像（含 val 與 test）"
 B = "m5_rad_lora_518"
 C = "m5_rad_lora_224"
+LOW_B = "m5_rad_lora_518_single"
+LOW_C = "m5_rad_lora_224_single"
 # 影像邊長、訓練微批、驗證批量、每個 worker 的預取批數
 SETTINGS = {B: (518, 8, 16, 1), C: (224, 16, 256, 2)}
+SETTINGS.update({LOW_B: SETTINGS[B], LOW_C: SETTINGS[C]})
 DIGESTS = {
     "config.json": ("89daf9751d9576d586dedf9543c1083211611fa3a36908db7a799b3ce7c68ede"),
     "preprocessor_config.json": (
@@ -54,7 +57,11 @@ def experiment(name, baseline, reference):
     if reference["config"] != asdict(a) or reference["micro_batch_size"] != 16:
         raise ValueError("A 組參數不符")
     size, micro, val, prefetch = SETTINGS[name]
-    return replace(a, name=name, backbone=RAD, input_size=size), {
+    config = replace(a, name=name, backbone=RAD, input_size=size)
+    if name in (LOW_B, LOW_C):
+        # 在主行程同步組批，避免 Windows worker 建立大型共享映射。
+        return replace(config, workers=0), {"micro_batch_size": micro, "val_batch_size": val}
+    return config, {
         "micro_batch_size": micro,
         "val_batch_size": val,
         "prefetch_factor": prefetch,
@@ -73,7 +80,8 @@ def preflight(name):
 
     verify_probe(ROOT, M3_OUTPUTS)
     verify_files(ROOT, PROBE)
-    if name == C and outcome(ROOT, B, load_config()["jobs"][B]) != "通過":
+    previous = {C: B, LOW_C: LOW_B}.get(name)
+    if previous and outcome(ROOT, previous, load_config()["jobs"][previous]) != "通過":
         raise ValueError("B 組尚未通過")
     cache = Path(HF_HUB_CACHE) / "models--microsoft--rad-dino"
     if (cache / "refs/main").read_text(encoding="utf8").strip() != REVISION:
@@ -87,6 +95,11 @@ def preflight(name):
         folder = ROOT / parent / config.name
         if folder.exists() and any(folder.iterdir()):
             raise FileExistsError(f"已有成果：{folder}")
+    if config.workers == 0:
+        import torch
+
+        torch.set_num_threads(2)
+        print("單行程組批，停用 worker 預取與共享映射")
     print(WARNING, REVISION, config, options)
     return config, options
 
