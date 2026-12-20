@@ -17,6 +17,12 @@ import pytest
 import torch
 
 
+def _guard_name(owner, name):
+    # CPython 3.11 的 _io.__name__ 為 io，身分仍與 io 模組不同。
+    module = '_io' if owner is _io else owner.__name__
+    return f'{module}.{name}'
+
+
 @pytest.fixture
 def build_loss(monkeypatch):
     """分別監控正式模組首次載入與每次工廠呼叫，包括例外路徑。"""
@@ -151,7 +157,7 @@ def build_loss(monkeypatch):
     def install_guards(patch, losses=None):
         aliases = [] if losses is None else list(vars(losses).items())
         for owner, name, dependency in originals:
-            blocker = forbidden(f'{owner.__name__}.{name}', dependency)
+            blocker = forbidden(_guard_name(owner, name), dependency)
             patch.setattr(owner, name, blocker)
             for alias, value in aliases:
                 if value is dependency or (
@@ -1084,7 +1090,7 @@ def test_c4_low_level_and_training_guards(build_loss, monkeypatch, weighted, inv
 
     entries = list(dict.fromkeys([*comprehensive, *entries]))
     for owner, name in entries:
-        entry = f'{owner.__name__}.{name}'
+        entry = f"{'_io' if owner is _io else owner.__name__}.{name}"
         escaped = []
         blocked = []
 
