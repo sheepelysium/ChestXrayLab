@@ -25,7 +25,15 @@ def directory(root, name):
 def store(path, data):
     tmp = path.with_suffix("." + uuid.uuid4().hex)
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    # Windows 讀取端可能短暫持有狀態檔。只重試同一個原子替換，不重啟任務。
+    for attempt in range(8):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or attempt == 7:
+                raise
+            time.sleep(min(0.05 * 2**attempt, 0.5))
 
 
 def lock(folder):
