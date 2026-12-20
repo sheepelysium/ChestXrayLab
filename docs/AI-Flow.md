@@ -35,3 +35,9 @@ Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python
 家中正式機使用 Python 3.11 與鎖定環境。先依 [M3 基準](../reports/M3_baseline.md#基準追溯) 核對 M2 歷史任務，再以 `python scripts/jobs.py status weighted_probe` 確認狀態。有效結果不重跑。
 
 只在尚無結果且獲當次指定授權時，依序執行 `python scripts/jobs.py check weighted_probe` 與 `python scripts/jobs.py start weighted_probe`。啟動前須確認 CUDA、鎖定切分、影像快取、DINOv2 本機版本與基準產物。訓練入口也會離線複查。以 status 監控至結束，若失敗保留現場，重啟須重新授權。不可用新程式重算舊簽章來取代歷史紀錄。
+
+## M4 正式任務
+
+依 [M4 計畫](../reports/M4_plan.md) 沿用 M3 基準。T09 修改共用程式後，M2、M3 任務狀態會顯示輸入變更。以原版本及 [M3 報告](../reports/M3_summary.md) 所列 SHA-256 追溯。不得重新訓練基準或修改舊任務狀態。
+
+在正式機以 Python 3.11 於首次訓練前執行 `python scripts/m4_preflight.py` 核對兩個空輸出目錄。分別使用 `python scripts/jobs.py check m4_lora` 與 `python scripts/jobs.py check m4_full`。各自取得當次指定授權並通過預檢才可將 check 換成 start，以 status 監控。兩組串行，後者只在前者產物通過後啟動。入口會複查該組輸出目錄、舊成果、主機和離線權重。每次僅啟動一次，失敗保留現場。高解析度需另外授權。

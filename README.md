@@ -17,7 +17,7 @@
 
 ## 工程進度
 
-[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 已結案，[T01](tickets/T01.md) 報告產生器已通過[獨立審查](verdicts/T01.json)。詳見[正式報告](reports/M2_summary.md)與[逐類分析、環境及限制](reports/M2_analysis.md)。[T02 加權 BCE](tickets/T02.md)、[T03 微調策略](tickets/T03.md)、[T07 共用訓練](tickets/T07.md) 已驗收。[M3 比較報告](reports/M3_summary.md) 沿用 M2 基準，另訓練一次加權線性分類頭。M4、M5 正式比較尚未執行。T06 分群與拍攝方式基線尚未鎖定。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
+[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 已結案，[T01](tickets/T01.md) 報告產生器已通過[獨立審查](verdicts/T01.json)。詳見[正式報告](reports/M2_summary.md)與[逐類分析、環境及限制](reports/M2_analysis.md)。[T02 加權 BCE](tickets/T02.md)、[T03 微調策略](tickets/T03.md)、[T07 共用訓練](tickets/T07.md) 已驗收。[M3 比較報告](reports/M3_summary.md) 沿用 M2 基準，另訓練一次加權線性分類頭。[M4 計畫](reports/M4_plan.md) 的梯度累積與 BatchNorm 對照已通過[工程驗收](reports/里程碑成果-M4-core.md)，正式比較結果待彙整。M5 正式比較尚未執行。T06 分群與拍攝方式基線尚未鎖定。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
 
 ## 資料
 
