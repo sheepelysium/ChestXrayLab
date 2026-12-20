@@ -12,6 +12,10 @@ Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python
 4. 家中正式機預檢通過後，由使用者或取得使用者當次明確授權的主對話助理將 check 換成 start，啟動並監控指定訓練。每次授權只涵蓋指定的單次訓練，不含自動重啟、其他實驗、權重下載或官方 test。票券自動實作者仍禁止啟動訓練。不要直接執行 06 腳本。status 查詢、stop 要求結束，心跳 15 秒，逾時 24 小時。日誌在 `.cache/jobs/linear_probe/`。best.pt 只供重建最佳模型，不支援中斷續訓。
 5. 訓練成功後先檢查 history.json、curves.png、best.pt、val_probs.npy。只在獲准後提交可分享的結果摘要與曲線，禁止提交原始資料、逐張預測、權重、快取或本機日誌。T01 維持原本的正式成果門檻。
 
+## v1.1.1 鎖後複審
+
+已整合上游 c1c95b3。完整版同票同一驗收鎖的 Review 跨執行合計最多三次，保留重大缺陷及必要證據檢查。沿用本專案的 Python 3.11、GPT 角色及正式任務限制。詳細規則見 [v1.1.1](AI-Flow-v1.1.md)。
+
 ## v1.1 整合
 
 上游 [b8e13d2](https://github.com/sheepelysium/AI-Flow/commit/b8e13d2796b0fa2dcd1ee4df25b01d4ef89079dd) 的[驗收與恢復規則](AI-Flow-v1.1.md)適用於本專案。保留 GPT 訂閱分開呼叫、家中正式機、任務簽章、保護檔案和既有 Lite 單次實作限制。使用長等待，完成後讀取摘要。
