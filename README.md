@@ -17,7 +17,7 @@
 
 ## 工程進度
 
-[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 已結案，[T01](tickets/T01.md) 報告產生器已通過[獨立審查](verdicts/T01.json)。詳見[正式報告](reports/M2_summary.md)與[逐類分析、環境及限制](reports/M2_analysis.md)。[T02 加權 BCE](tickets/T02.md)、[T03 微調策略](tickets/T03.md)、[T07 共用訓練](tickets/T07.md) 已驗收。[M3 比較報告](reports/M3_summary.md) 沿用 M2 基準，另訓練一次加權線性分類頭。[M4 已結案](reports/M4_summary.md)。224 px 主實驗的 LoRA 驗證集 macro AUROC 為 0.83549，336 px 敏感度分析為 0.84594。高解析度組僅用於 val。另見 [Full 學習率對照](reports/M4_full_v2.md) 與[工程驗收](reports/里程碑成果-M4-core.md)。M5 正式比較尚未執行。T06 分群與拍攝方式基線尚未鎖定。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
+[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 已結案，[T01](tickets/T01.md) 報告產生器已通過[獨立審查](verdicts/T01.json)。詳見[正式報告](reports/M2_summary.md)與[逐類分析、環境及限制](reports/M2_analysis.md)。[T02 加權 BCE](tickets/T02.md)、[T03 微調策略](tickets/T03.md)、[T07 共用訓練](tickets/T07.md) 已驗收。[M3 比較報告](reports/M3_summary.md) 沿用 M2 基準，另訓練一次加權線性分類頭。[M4 已結案](reports/M4_summary.md)。224 px 主實驗的 LoRA 驗證集 macro AUROC 為 0.83549，336 px 敏感度分析為 0.84594。高解析度組僅用於 val。另見 [Full 學習率對照](reports/M4_full_v2.md) 與[工程驗收](reports/里程碑成果-M4-core.md)。[M5 已結案](reports/M5_summary.md)。LoRA 的 val macro AUROC 在 DINOv2 224 px、RAD-DINO 224 px、RAD-DINO 518 px 分別為 0.83549、0.85695、0.86994。**RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）**，DINOv2 的 NIH 重疊未知。詳見[預訓練清單](reports/M5_overlap.md)與[任務中斷及復原](reports/M5_incidents.md)。T06 分群與拍攝方式基線尚未鎖定。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
 
 ## 資料
 

@@ -41,3 +41,7 @@ Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python
 依 [M4 計畫](../reports/M4_plan.md) 沿用 M3 基準。T09 修改共用程式後，M2、M3 任務狀態會顯示輸入變更。以原版本及 [M3 報告](../reports/M3_summary.md) 所列 SHA-256 追溯。不得重新訓練基準或修改舊任務狀態。
 
 在正式機以 Python 3.11 於首次訓練前執行 `python scripts/m4_preflight.py` 核對兩個空輸出目錄。分別使用 `python scripts/jobs.py check m4_lora` 與 `python scripts/jobs.py check m4_full`。各自取得當次指定授權並通過預檢才可將 check 換成 start，以 status 監控。兩組串行，後者只在前者產物通過後啟動。入口會複查該組輸出目錄、舊成果、主機和離線權重。每次僅啟動一次，失敗保留現場。高解析度需另外授權。
+
+## M5 追溯
+
+由 [M5 結案報告](../reports/M5_summary.md) 追溯正式結果。T11 更新共用訓練程式後，M4 的舊任務需用歷史版本校驗，禁止改寫任務狀態或重跑。[B 組中斷紀錄](../reports/M5_incidents.md) 說明舊版 m5_rad_lora_518 顯示 failed 的原因。只用 m5_rad_lora_518_single 和 m5_rad_lora_224_single 的成功產物。避免長時間持有 state.json，訓練期間可等待程序並查看日誌。jobs.py 的暫時寫入衝突重試不授權任何訓練重啟。
