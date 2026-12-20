@@ -371,3 +371,54 @@ def test_c4_fit_protects_reserved_names(base, alias, isolated_fit, tmp_path, mon
         name = alias.format(base)
     config = train.TrainConfig(name=name, weighted=base == 'weighted_probe')
     assert_fit_rejected(config, 2, isolated_fit, tmp_path, monkeypatch)
+
+
+
+def test_c2_amp_update_equivalence(monkeypatch):
+    """驗收標準 2：模擬四倍 AMP 縮放後，分段更新須等同整批更新。"""
+    images, targets = batch()
+    reference = TinyModel()
+    expected_loss = weighted_loss()(reference(images), targets)
+    expected_loss.backward()
+    expected = {
+        name: p.detach() - 0.15 * p.grad if p.requires_grad else p.detach().clone()
+        for name, p in reference.named_parameters()
+    }
+    model = TinyModel()
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.15)
+
+    @contextmanager
+    def autocast(device_type, dtype=None, enabled=True, cache_enabled=None):
+        assert device_type == 'cpu'
+        assert enabled is True
+        yield
+
+    class Scaler:
+        def get_scale(self):
+            return 4.0
+
+        def scale(self, loss):
+            return loss * self.get_scale()
+
+        def step(self, opt):
+            assert opt is optimizer
+            for p in model.trainable_parameters():
+                p.grad.div_(self.get_scale())
+            opt.step()
+
+        def update(self):
+            pass
+
+    monkeypatch.setattr(torch, 'autocast', autocast)
+    result = train_step(
+        model, images, targets, weighted_loss(), optimizer, Scaler(),
+        use_amp=True, micro_batch_size=2,
+    )
+    assert result == pytest.approx(expected_loss.item(), abs=1e-6, rel=1e-5)
+    assert [len(x) for _, x in model.calls] == [2, 2, 1]
+    for name, p in model.named_parameters():
+        if name == 'frozen':
+            assert not p.requires_grad
+            torch.testing.assert_close(p, expected[name], atol=0, rtol=0)
+        else:
+            torch.testing.assert_close(p, expected[name], atol=1e-6, rtol=1e-5)
