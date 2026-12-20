@@ -45,3 +45,12 @@ Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python
 ## M5 追溯
 
 由 [M5 結案報告](../reports/M5_summary.md) 追溯正式結果。T11 更新共用訓練程式後，M4 的舊任務需用歷史版本校驗，禁止改寫任務狀態或重跑。[B 組中斷紀錄](../reports/M5_incidents.md) 說明舊版 m5_rad_lora_518 顯示 failed 的原因。只用 m5_rad_lora_518_single 和 m5_rad_lora_224_single 的成功產物。避免長時間持有 state.json，訓練期間可等待程序並查看日誌。jobs.py 的暫時寫入衝突重試不授權任何訓練重啟。
+
+## M6 單次評估
+
+[確認清單](../reports/M6_candidates.md) 限 A、B、C 與獨立拍攝基線。[計畫](../reports/M6_plan.md) 記錄固定配對、稽核與限制。只允許正式機按當次長任務授權操作。PowerShell 指定 `$env:UV_PROJECT_ENVIRONMENT=".cache/venv311"` 及 UTF-8，使用 `uv run --locked python scripts/jobs.py` 接以下參數。不要直接呼叫 13_m6.py。
+
+1. 先查 `status m6_val`、`status m6_test` 和 .cache/m6 下的目錄。有輸出或中斷紀錄即停查，不移除檔案以重跑。確認工作區、來源、固定名單、模型及既有回歸後執行 `check m6_val`。check 只查主機、既有成果與前置測試，實際任務另查監控程序、CUDA、空間、雜湊與快取。
+2. 以 `start m6_val` 啟動並用 `status m6_val` 監控。8,783 張全量 val，前 64 張用合成框，胸管標記和清理遮罩亦為合成。只用 3 次重抽驗證統計管線。禁止引用模擬分群結果。封存閾值須完全相符。因 AMP、梯度與分批差異，事前限定最大機率絕對差 0.005、各類判定翻轉率上限 0.001、macro AUROC 絕對差上限 0.0001。任一超限先查原因。
+3. 僅在 val 成功、核對 .cache/m6/val/summary.json 中的 validation、工程已推送且具本次正式啟動權限後，才依序使用 `check m6_test`、`start m6_test`、`status m6_test`。正式入口會比對 val 任務簽章。各版本共用一個正式任務，無續跑。依監控日誌核對 A、B、C 及兩份 2,000 次重抽。需停止時用 `stop` 接任務名，停止不構成重啟授權。
+4. .cache/m6/test 下的分片限本機分析。summary.json 的 original 為主結果，clean 為輔助，V 為拍攝基線，BA、CA、BC 依前者減後者。正式報告僅收錄彙總，逐類附盛行率及有效抽樣數。RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）。非醫療用途。

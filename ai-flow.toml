@@ -260,3 +260,39 @@ outputs = ["reports/runs/m5_rad_lora_224_single/history.json", "reports/runs/m5_
            "checkpoints/m5_rad_lora_224_single/best.pt", "checkpoints/m5_rad_lora_224_single/val_probs.npy"]
 heartbeat_seconds = 15
 timeout_seconds = 86400
+
+[jobs.m6_val]
+script = "scripts/13_m6.py"
+args = ["val"]
+home_only = true
+tests = ["tests/test_m6_job.py", "acceptance/test_t06.py", "acceptance/test_t08.py",
+         "acceptance/test_t12.py", "acceptance/test_t13.py", "acceptance/test_t14.py"]
+inputs = ["reports/M6_candidates.md", "reports/M6_exclusions.csv", "data/splits/split_v1.csv",
+          "data/splits/split_v1.sha256", "uv.lock", "src/chestxraylab/cam.py",
+          "src/chestxraylab/group_metrics.py", "src/chestxraylab/restore.py",
+          "src/chestxraylab/audit.py", "src/chestxraylab/localization.py",
+          "src/chestxraylab/models.py", "src/chestxraylab/lora.py", "src/chestxraylab/bootstrap.py",
+          "src/chestxraylab/evaluation.py", "src/chestxraylab/data.py", "src/chestxraylab/dataset.py",
+          "src/chestxraylab/cache.py", "src/chestxraylab/transforms.py","src/chestxraylab/train.py",
+          "src/chestxraylab/split.py"]
+outputs = [".cache/m6/val/summary.json"]
+heartbeat_seconds = 15
+timeout_seconds = 86400
+
+[jobs.m6_test]
+script = "scripts/13_m6.py"
+args = ["test"]
+home_only = true
+tests = ["tests/test_m6_job.py", "acceptance/test_t06.py", "acceptance/test_t08.py",
+         "acceptance/test_t12.py", "acceptance/test_t13.py", "acceptance/test_t14.py"]
+inputs = ["reports/M6_candidates.md", "reports/M6_exclusions.csv", "data/splits/split_v1.csv",
+          "data/splits/split_v1.sha256", "uv.lock", "src/chestxraylab/cam.py",
+          "src/chestxraylab/group_metrics.py", "src/chestxraylab/restore.py",
+          "src/chestxraylab/audit.py", "src/chestxraylab/localization.py",
+          "src/chestxraylab/models.py", "src/chestxraylab/lora.py", "src/chestxraylab/bootstrap.py",
+          "src/chestxraylab/evaluation.py", "src/chestxraylab/data.py", "src/chestxraylab/dataset.py",
+          "src/chestxraylab/cache.py", "src/chestxraylab/transforms.py","src/chestxraylab/train.py",
+          "src/chestxraylab/split.py"]
+outputs = [".cache/m6/test/summary.json"]
+heartbeat_seconds = 15
+timeout_seconds = 86400
