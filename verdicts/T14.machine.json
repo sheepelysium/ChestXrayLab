@@ -1,0 +1,25 @@
+{
+  "ticket": "T14",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T14",
+  "lock_commit": "84e537fac0d47ab1b25dc1d1cf133ef5023fd939",
+  "spec_check": "pass",
+  "expected_tests": 49,
+  "executed": {
+    "tests": 49,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmp2yw3tctn\\junit.xml acceptance/test_t14.py",
+  "exit_code": 0,
+  "output_tail": ".................................................                        [100%]\n49 passed in 1.71s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-20T19:43:23+00:00"
+}

@@ -1,0 +1,28 @@
+{
+  "ticket": "T14",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. checkpoint 必要欄位、類別順序、設定及最佳輪次驗證",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t14.py",
+      "exit_code": 0,
+      "output_summary": "24 項鎖定測試通過。額外複驗前次阻塞，config.rank 為 torch.tensor([2,3]) 時正確拋出 ValueError，模型權重及模式維持不變，額外驗證 exit code 0。"
+    },
+    {
+      "criterion": "2. state 鍵集合、張量規格、有限值及失敗原子性",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t14.py",
+      "exit_code": 0,
+      "output_summary": "23 項鎖定測試通過。涵蓋缺鍵、多鍵、錯鍵、型別、裝置、形狀、非有限值、非連續張量及失敗時模型狀態保留。實作先完成全部驗證才寫入。"
+    },
+    {
+      "criterion": "3. 成功還原、評估模式、參數保留及來源儲存獨立性",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t14.py",
+      "exit_code": 0,
+      "output_summary": "2 項鎖定測試通過。多層模型輸出正確，實際呼叫 eval()，保留參數物件、凍結值、buffer 與梯度開關，checkpoint 未變且雙向修改互不影響。"
+    }
+  ],
+  "summary": "複審通過。前次 config 比較異常已修復並實際複驗。機械驗收及獨立重跑均為 49 passed，鎖定測試一致，acceptance_modified、watch_changed 均為空。未發現作弊、受保護流程異動或重大邏輯缺陷。全程唯讀，未執行正式訓練、下載權重或官方 test。"
+}

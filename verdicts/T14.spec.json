@@ -1,0 +1,152 @@
+{
+  "ticket": "T14",
+  "verdict": "pass",
+  "reasons": [],
+  "tests": [
+    "acceptance/test_t14.py"
+  ],
+  "fingerprint": "382ec60144d18a89519c785ba2633baa9909c665e734958e30a3efc66cc4f4ea",
+  "verifier": "codex_review",
+  "checked_at": "2026-12-20T19:37:18+00:00",
+  "summary": "三條驗收標準與目標一致，盲寫例子的疑問均已由驗收標準回答，未發現阻塞鎖定的問題。多層模型的預期輸出經獨立手算確認正確，建議補上單一可訓練參數的合法邊界案例。",
+  "issues": [
+    {
+      "type": "test_vs_criterion",
+      "severity": "suggestion",
+      "where": "tickets/T14.md:8,12-13；acceptance/test_t14.py:33-52,195-225；acceptance/test_t14.py::test_c3_restore_multilayer_model_and_eval",
+      "detail": "背景明訂至少一個可訓練參數，目前所有成功案例均使用三個。若實作誤拒絕只有一個可訓練參數的合法模型，現有案例無法發現。既有測試已充分驗證多參數還原及主要風險，此項可作為邊界補強。",
+      "suggestion": "在 acceptance/test_t14.py:225 後新增成功案例，使用唯一可訓練參數 lora_A=[[0.0]]、完整 checkpoint 的 state={'lora_A': [[7.0]]}（CPU float32 Tensor）、classes=['A']、config={}、epoch=best_epoch=1，斷言還原為 [[7.0]]、回傳原模型且進入 eval 模式。",
+      "evidence": "至少一個可訓練參數。",
+      "id": "T14-single-trainable"
+    }
+  ],
+  "downgraded": 0,
+  "examples": [
+    {
+      "criterion": "1. checkpoint 必須含 classes（list 或 tuple，順序內容與 history 相同）、config（等於 history 的 config）、epoch（非 bool 的 Python int 且等於 best_epoch）及 state（dict）。缺少或不符拋 ValueError。額外頂層欄位忽略。",
+      "input": "classes=('A','B')，config 與 history 相同，epoch=best_epoch=7，state 完整，另含 extra 與 optimizer。",
+      "expected": "成功還原全部可訓練權重，忽略額外欄位並回傳原模型。",
+      "test": "acceptance/test_t14.py::test_c1_valid_classes_and_extra_fields[tuple]"
+    },
+    {
+      "criterion": "1. checkpoint 必須含 classes（list 或 tuple，順序內容與 history 相同）、config（等於 history 的 config）、epoch（非 bool 的 Python int 且等於 best_epoch）及 state（dict）。缺少或不符拋 ValueError。額外頂層欄位忽略。",
+      "input": "checkpoint 缺少 epoch，其餘欄位合法。",
+      "expected": "拋 ValueError，模型參數、buffer、梯度開關及模式維持原狀。",
+      "test": "acceptance/test_t14.py::test_c1_missing_required_field[epoch]"
+    },
+    {
+      "criterion": "2. state 鍵集合須恰好等於 model.named_parameters() 中 requires_grad 的名稱集合，每值為普通 CPU 稠密 strided float32 Tensor，形狀對應且全有限。缺鍵、多鍵（含凍結參數或 buffer）、非 Tensor、形狀或型別不符、NaN 或無限須拋 ValueError。所有失敗均保持模型參數值、buffer、梯度開關與模式不變，以最後一個張量無效驗證不部分寫入。",
+      "input": "state 缺少可訓練參數 1.bias。",
+      "expected": "拋 ValueError，所有模型狀態維持原狀。",
+      "test": "acceptance/test_t14.py::test_c2_missing_trainable_key[1.bias]"
+    },
+    {
+      "criterion": "2. state 鍵集合須恰好等於 model.named_parameters() 中 requires_grad 的名稱集合，每值為普通 CPU 稠密 strided float32 Tensor，形狀對應且全有限。缺鍵、多鍵（含凍結參數或 buffer）、非 Tensor、形狀或型別不符、NaN 或無限須拋 ValueError。所有失敗均保持模型參數值、buffer、梯度開關與模式不變，以最後一個張量無效驗證不部分寫入。",
+      "input": "前兩個權重合法，最後一個 1.bias=[4.0,NaN]。",
+      "expected": "拋 ValueError，前兩個權重也不得寫入，buffer、梯度開關與模式不變。",
+      "test": "acceptance/test_t14.py::test_c2_invalid_last_tensor_is_atomic[nan]"
+    },
+    {
+      "criterion": "2. state 鍵集合須恰好等於 model.named_parameters() 中 requires_grad 的名稱集合，每值為普通 CPU 稠密 strided float32 Tensor，形狀對應且全有限。缺鍵、多鍵（含凍結參數或 buffer）、非 Tensor、形狀或型別不符、NaN 或無限須拋 ValueError。所有失敗均保持模型參數值、buffer、梯度開關與模式不變，以最後一個張量無效驗證不部分寫入。",
+      "input": "1.weight 為 [[1,-2],[2,3]] 轉置所得的非連續 CPU float32 張量。",
+      "expected": "成功載入 [[1,2],[-2,3]]，回傳原模型。",
+      "test": "acceptance/test_t14.py::test_c2_accept_noncontiguous_strided_tensor"
+    },
+    {
+      "criterion": "3. 成功將所有可訓練值複製進模型，呼叫 eval() 並回傳同一模型。保留凍結參數、buffer、參數物件與 requires_grad。不改 checkpoint，不與來源共用儲存。用多層小模型驗證載入後的輸出、子模組模式與來源獨立性。",
+      "input": "反轉 state 鍵順序，載入 scale=[2,-3]、weight=[[1,2],[-2,3]]、bias=[4,-5]，前向輸入 [[1,2],[-1,0]]。",
+      "expected": "輸出 [[-3.5,-32],[4.5,-6]]，回傳原模型，實際呼叫 eval()，所有子模組進入評估模式，保留參數物件、凍結值、buffer 與梯度開關。",
+      "test": "acceptance/test_t14.py::test_c3_restore_multilayer_model_and_eval"
+    },
+    {
+      "criterion": "3. 成功將所有可訓練值複製進模型，呼叫 eval() 並回傳同一模型。保留凍結參數、buffer、參數物件與 requires_grad。不改 checkpoint，不與來源共用儲存。用多層小模型驗證載入後的輸出、子模組模式與來源獨立性。",
+      "input": "成功還原後，將所有來源張量加 100，再將模型可訓練參數減 50。",
+      "expected": "還原時 checkpoint 內容不變，模型與來源儲存位址不同，後續雙向修改互不影響。",
+      "test": "acceptance/test_t14.py::test_c3_checkpoint_unchanged_and_storage_independent"
+    }
+  ],
+  "blind": {
+    "examples": [
+      {
+        "situation": "一般情況，還原單一可訓練參數",
+        "input": "CPU 模型已掛載相符 LoRA，唯一可訓練參數 lora_A 為 float32 張量 [[0.0, 0.0]]，checkpoint 保存對應權重 [[1.5, -2.0]]，history={\"classes\":[\"A\",\"B\"],\"config\":{},\"best_epoch\":3}。",
+        "expected": "成功還原後，lora_A 的值為 [[1.5, -2.0]]。",
+        "basis": "「嚴格還原可訓練權重」及「呼叫端已離線建立並掛載相符的 LoRA」。"
+      },
+      {
+        "situation": "多個互不共享的可訓練參數",
+        "input": "CPU 模型已掛載相符 LoRA，可訓練參數 lora_A=[[0.0, 0.0]]、lora_B=[[0.0],[0.0]]，均為 float32，checkpoint 保存對應權重 lora_A=[[1.0, 2.0]]、lora_B=[[3.0],[4.0]]，history={\"classes\":[\"A\",\"B\"],\"config\":{},\"best_epoch\":2}。",
+        "expected": "成功還原後，lora_A=[[1.0, 2.0]]、lora_B=[[3.0],[4.0]]，各自取得對應權重。",
+        "basis": "「嚴格還原可訓練權重」及「參數是互不共享的 float32，至少一個可訓練參數」。"
+      },
+      {
+        "situation": "可訓練參數數量及 best_epoch 均位於最低合法界線",
+        "input": "CPU 模型已掛載相符 LoRA，恰有一個可訓練參數 lora_A=[[0.0]]，型別為 float32，checkpoint 保存對應權重 [[7.0]]，history={\"classes\":[\"A\"],\"config\":{},\"best_epoch\":1}。",
+        "expected": "一個可訓練參數及 best_epoch=1 均符合輸入前提。成功還原後，lora_A=[[7.0]]。",
+        "basis": "「至少一個可訓練參數」及「best_epoch 正整數」。"
+      },
+      {
+        "situation": "可訓練參數數量低於最低界線",
+        "input": "CPU 模型只有一個 float32 參數 weight=[[1.0]]，requires_grad=False，可訓練參數數量為 0，checkpoint={}，history={\"classes\":[\"A\"],\"config\":{},\"best_epoch\":1}。",
+        "expected": "不符合模型輸入前提，文字未規定函式對此輸入的處理結果。",
+        "basis": "「至少一個可訓練參數」。"
+      },
+      {
+        "situation": "best_epoch 低於最低合法界線",
+        "input": "CPU 模型已掛載相符 LoRA，可訓練參數 lora_A=[[0.0]]，checkpoint 保存對應權重 [[5.0]]，history={\"classes\":[\"A\"],\"config\":{},\"best_epoch\":0}。",
+        "expected": "best_epoch=0 不符合 history 的輸入保證，文字未規定函式對此輸入的處理結果。",
+        "basis": "「history 保證包含……best_epoch 正整數」。"
+      },
+      {
+        "situation": "舊 checkpoint 缺少可訓練權重",
+        "input": "CPU 模型已掛載相符 LoRA，可訓練參數 lora_A=[[0.0]]、lora_B=[[0.0]]，checkpoint 僅保存 lora_A=[[9.0]]，history={\"classes\":[\"A\",\"B\"],\"config\":{},\"best_epoch\":5}。",
+        "expected": "不能將此結果視為已完整還原所有可訓練權重，因為缺少 lora_B。具體失敗處理方式未定義。",
+        "basis": "「嚴格還原可訓練權重」及「舊 checkpoint 僅保存部分權重，缺鍵或錯載會浪費唯一一次評估」。"
+      },
+      {
+        "situation": "完全沒有保存權重的 checkpoint",
+        "input": "CPU 模型已掛載相符 LoRA，唯一可訓練參數 lora_A=[[0.0]]，checkpoint={}，history={\"classes\":[\"A\"],\"config\":{},\"best_epoch\":1}。",
+        "expected": "無法完成 lora_A 的權重還原，不能視為完整還原成功。",
+        "basis": "「嚴格還原可訓練權重」及「缺鍵或錯載會浪費唯一一次評估」。"
+      },
+      {
+        "situation": "離線 CPU 還原模式",
+        "input": "記憶體中的 CPU 小型合成模型已掛載相符 LoRA，可訓練參數 lora_A=[[0.0]]，記憶體中的 checkpoint 保存對應權重 [[2.5]]，history={\"classes\":[\"A\",\"B\"],\"config\":{\"rank\":1},\"best_epoch\":4}。",
+        "expected": "成功還原後 lora_A=[[2.5]]，全程只使用 CPU 與記憶體資料，不載入正式模型或資料，不啟動訓練、下載或 test。",
+        "basis": "「只使用 CPU 小型合成模型與記憶體資料，不載正式模型或資料，不啟動訓練、下載或 test。」"
+      }
+    ],
+    "open_questions": [
+      "checkpoint 的確切 dict 結構為何？權重直接以參數名稱作為頂層鍵，還是放在特定子字典中？",
+      "還原範圍是否包含所有 requires_grad=True 的參數，例如 LoRA 以外的可訓練分類頭？",
+      "checkpoint 缺少任一可訓練參數時，是否必須立即拒絕整次還原？應如何回報失敗？",
+      "checkpoint 包含模型不存在的鍵、凍結參數或 buffer 時，應拒絕、忽略還是載入？凍結參數與 buffer 是否必須保持原值？",
+      "權重名稱是否必須完全一致？是否允許移除 module. 等前綴或進行名稱映射？",
+      "checkpoint 權重形狀與模型參數不同時，是否一律拒絕，即使元素總數相同或可以廣播？",
+      "checkpoint 權重的 dtype 是否必須為 float32？其他精度的權重能否轉換後載入？",
+      "history 的 classes、config、best_epoch 是否需要與 checkpoint 的對應資訊核對？若需要，缺少資訊或內容不一致時如何處理？",
+      "若需要核對 classes 與 config，類別順序是否必須一致，設定是否必須完整相等？",
+      "任何一項驗證失敗時，是否必須保證模型所有參數維持呼叫前的值，避免部分還原？",
+      "成功時是否必須原地修改傳入的 model？restore_trainable 的回傳內容為何？"
+    ]
+  },
+  "risk": {
+    "level": "high",
+    "source": "ticket",
+    "reason": "舊 checkpoint 僅保存部分權重，缺鍵或錯載會浪費唯一一次評估。"
+  },
+  "model_verdict": "pass",
+  "usage": "CLI 用量覆蓋 3/3，已知 Token 289377",
+  "progress": {
+    "ids": [],
+    "new": [],
+    "repeated": [],
+    "resolved": [],
+    "reopened": [],
+    "first_lines": 260,
+    "lines": 260,
+    "ratio": 1.0,
+    "warnings": [],
+    "repairs": 0
+  }
+}
