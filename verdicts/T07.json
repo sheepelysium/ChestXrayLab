@@ -1,0 +1,35 @@
+{
+  "ticket": "T07",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 加權 BCE、三種微調策略與 optimizer 參數配置",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t07.py",
+      "exit_code": 0,
+      "output_summary": "64 項全數通過。確認正類權重為 [3, 1/3]、裝置一致、非加權模式及三種策略的可訓練參數、學習率與 weight_decay 均符合要求。"
+    },
+    {
+      "criterion": "2. 僅使用 train 標籤估算權重，正確保存最佳輪模型與驗證機率",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t07.py",
+      "exit_code": 0,
+      "output_summary": "64 項全數通過。合成模型確認權重來自 train，未額外迭代訓練 loader。full、LoRA 儲存的參數集合與最佳輪快照一致，val_probs 對應最佳輪，包含同分及未捨入精度案例。"
+    },
+    {
+      "criterion": "3. 實驗紀錄、最佳輪指標、閾值與 RAD-DINO 警語",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t07.py",
+      "exit_code": 0,
+      "output_summary": "64 項全數通過。history.json 包含完整設定、策略、損失、權重、逐輪耗時、GPU 峰值與 AUROC。最佳輪指標及閾值符合 T04，RAD-DINO 警語符合指定文字。"
+    },
+    {
+      "criterion": "4. 載入前拒絕無效策略、模型來源與非基準設定占用保留名稱",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t07.py",
+      "exit_code": 0,
+      "output_summary": "64 項全數通過。額外唯讀重現 LINEAR_PROBE、WEIGHTED_PROBE、Linear_Probe. 加尾端空格及 weighted_probe 加尾端空格，搭配 full 均於初始化前拋出 ValueError，額外驗證 exit code 0。"
+    }
+  ],
+  "summary": "複審通過。前次 Windows 保留名稱大小寫別名缺陷已修復，並確認尾端空格及句點的防護有效。鎖定驗收 64 項通過，tests/test_linear_probe.py 回歸 4 項通過。acceptance_modified 與 watch_changed 均為空，未發現流程檔案異動、硬編碼答案、測試環境偵測或驗證標籤外洩。全程僅執行合成測試與唯讀檢查，未啟動正式訓練、下載權重或評估官方 test。"
+}

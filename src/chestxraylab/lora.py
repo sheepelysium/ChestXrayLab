@@ -27,16 +27,15 @@ def _projection_paths(backbone: nn.Module) -> list[str]:
     return paths
 
 
-def configure_strategy(
-    model: ChestXrayClassifier,
+def validate_strategy(
     strategy: str,
     *,
     head_lr: float,
     backbone_lr: float,
     rank: int = 8,
     alpha: int = 16,
-) -> AdamW:
-    """原地設定新建分類器的微調策略，回傳僅含可訓練參數的 AdamW。"""
+) -> None:
+    """在載入模型前檢查各策略共用的參數限制。"""
     if not isinstance(strategy, str) or strategy not in ("linear_probe", "full", "lora"):
         raise ValueError("未知的微調策略")
     for rate in (head_lr, backbone_lr):
@@ -48,6 +47,19 @@ def configure_strategy(
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
             raise ValueError("rank 和 alpha 須為正整數")
 
+
+def configure_strategy(
+    model: ChestXrayClassifier,
+    strategy: str,
+    *,
+    head_lr: float,
+    backbone_lr: float,
+    rank: int = 8,
+    alpha: int = 16,
+    weight_decay: float = 0.0,
+) -> AdamW:
+    """原地設定新建分類器的微調策略，回傳僅含可訓練參數的 AdamW。"""
+    validate_strategy(strategy, head_lr=head_lr, backbone_lr=backbone_lr, rank=rank, alpha=alpha)
     if strategy == "linear_probe":
         model.freeze_backbone()
     elif strategy == "full":
@@ -57,7 +69,7 @@ def configure_strategy(
                 {"params": model.backbone.parameters(), "lr": backbone_lr},
                 {"params": model.head.parameters(), "lr": head_lr},
             ],
-            weight_decay=0,
+            weight_decay=weight_decay,
         )
     else:
         config = LoraConfig(
@@ -68,4 +80,4 @@ def configure_strategy(
         model.backbone.train(model.training)
 
     model.head.requires_grad_(True)
-    return AdamW(model.trainable_parameters(), lr=head_lr, weight_decay=0)
+    return AdamW(model.trainable_parameters(), lr=head_lr, weight_decay=weight_decay)

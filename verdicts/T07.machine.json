@@ -1,0 +1,25 @@
+{
+  "ticket": "T07",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T07",
+  "lock_commit": "09dca213507e61da469bd490309584b997dbe46d",
+  "spec_check": "pass",
+  "expected_tests": 64,
+  "executed": {
+    "tests": 64,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmpsamq64b4\\junit.xml acceptance/test_t07.py",
+  "exit_code": 0,
+  "output_tail": "................................................................         [100%]\n64 passed in 8.97s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-20T03:57:54+00:00"
+}

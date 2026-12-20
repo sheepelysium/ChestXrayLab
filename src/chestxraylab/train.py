@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import math
 import random
 import time
 from dataclasses import asdict, dataclass
@@ -17,11 +18,14 @@ import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import DataLoader
+from transformers import AutoModel
 
 from chestxraylab.data import CLASSES, PROJECT_ROOT, REPORTS_DIR, SEED
 from chestxraylab.dataset import TUNING_SPLITS, ChestXrayDataset, load_split_frame
-from chestxraylab.metrics import macro_auroc, per_class_auroc
-from chestxraylab.models import DINOV2, build_linear_probe, load_normalization
+from chestxraylab.evaluation import summarize, validation_thresholds
+from chestxraylab.lora import configure_strategy, validate_strategy
+from chestxraylab.losses import build_loss
+from chestxraylab.models import DINOV2, ChestXrayClassifier, build_linear_probe, load_normalization
 from chestxraylab.train_step import train_step
 from chestxraylab.transforms import INPUT_SIZE, build_transform
 
@@ -30,6 +34,7 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 CHECKPOINT_DIR = PROJECT_ROOT / "checkpoints"
 RUNS_DIR = REPORTS_DIR / "runs"
+RAD_DINO = "microsoft/rad-dino"
 
 
 @dataclass(frozen=True)
@@ -49,6 +54,11 @@ class TrainConfig:
         use_amp: 是否使用混合精度（只在 GPU 上有效）。
         seed: 隨機種子。
         limit: 只取每組的前幾張影像（測試流程用）；``None`` 表示用全部。
+        strategy: linear_probe、full 或 lora。
+        weighted: 是否依 train 的陰陽性比例加權。
+        backbone_lr: 全量微調時的骨幹學習率。
+        rank: LoRA 低秩矩陣的秩。
+        alpha: LoRA 縮放參數。
     """
 
     name: str
@@ -63,6 +73,30 @@ class TrainConfig:
     use_amp: bool = True
     seed: int = SEED
     limit: int | None = None
+    strategy: str = "linear_probe"
+    weighted: bool = False
+    backbone_lr: float = 1e-4
+    rank: int = 8
+    alpha: int = 16
+
+
+def prepare_experiment(
+    config: TrainConfig, model: ChestXrayClassifier, train_targets: torch.Tensor
+) -> tuple[nn.BCEWithLogitsLoss, torch.optim.AdamW]:
+    """用訓練標籤建立 BCE，並為新建的分類器設定微調策略。"""
+    criterion = build_loss(train_targets, weighted=config.weighted)
+    if train_targets.is_floating_point():
+        criterion.to(dtype=train_targets.dtype)
+    optimizer = configure_strategy(
+        model,
+        config.strategy,
+        head_lr=config.lr,
+        backbone_lr=config.backbone_lr,
+        rank=config.rank,
+        alpha=config.alpha,
+        weight_decay=config.weight_decay,
+    )
+    return criterion, optimizer
 
 
 class EarlyStopping:
@@ -171,7 +205,7 @@ def plot_curves(history: list[dict], out: Path) -> None:
 
 
 def fit(config: TrainConfig) -> dict:
-    """訓練一個 linear probe，回傳整次訓練的紀錄。
+    """依指定策略微調分類器，回傳整次訓練的紀錄。
 
     輸出：
 
@@ -185,11 +219,29 @@ def fit(config: TrainConfig) -> dict:
     Returns:
         寫進 ``history.json`` 的內容。
     """
+    validate_strategy(
+        config.strategy,
+        head_lr=config.lr,
+        backbone_lr=config.backbone_lr,
+        rank=config.rank,
+        alpha=config.alpha,
+    )
+    if config.backbone not in (DINOV2, RAD_DINO):
+        raise ValueError("不支援的預訓練權重")
+    if not isinstance(config.weighted, bool):
+        raise ValueError("weighted 必須是布林值")
+    if not math.isfinite(config.weight_decay) or config.weight_decay < 0:
+        raise ValueError("weight_decay 必須是非負有限數")
     if config.seed != SEED:
         raise ValueError("實驗種子須固定為 42")
     if not config.name or Path(config.name).name != config.name or config.name == "..":
         raise ValueError("無效的實驗名稱")
-    if config.limit is not None and (config.limit <= 0 or config.name == "linear_probe"):
+    # Windows 路徑可因大小寫或尾端空格、句點而指向同一目錄。
+    name_key = config.name.rstrip(" .").casefold()
+    if name_key in ("linear_probe", "weighted_probe"):
+        if config != TrainConfig(name_key, weighted=name_key == "weighted_probe"):
+            raise ValueError("變更正式實驗設定須使用獨立名稱")
+    if config.limit is not None and config.limit <= 0:
         raise ValueError("限制樣本的試跑須使用正整數與獨立的實驗名稱")
     if min(config.batch_size, config.max_epochs, config.patience) < 1:
         raise ValueError("batch_size、max_epochs 與 patience 須為正整數")
@@ -214,10 +266,20 @@ def fit(config: TrainConfig) -> dict:
     train_loader = make_loader("train", config, mean, std)
     val_loader = make_loader("val", config, mean, std)
 
-    model = build_linear_probe(config.backbone).to(device)
-    params = model.trainable_parameters()
-    criterion = nn.BCEWithLogitsLoss()
-    optimizer = torch.optim.AdamW(params, lr=config.lr, weight_decay=config.weight_decay)
+    if config.strategy == "linear_probe":
+        model = build_linear_probe(config.backbone).to(device)
+    else:
+        model = ChestXrayClassifier(AutoModel.from_pretrained(config.backbone)).to(device)
+
+    if config.strategy == "linear_probe" and not config.weighted:
+        criterion = nn.BCEWithLogitsLoss()
+        optimizer = torch.optim.AdamW(
+            model.trainable_parameters(), lr=config.lr, weight_decay=config.weight_decay
+        )
+    else:
+        # dataset 已套用 limit，直接取標籤以免消耗洗牌用的亂數。
+        criterion, optimizer = prepare_experiment(config, model, train_loader.dataset._labels)
+        criterion.to(device)
     total_steps = config.max_epochs * len(train_loader)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=total_steps)
     scaler = torch.amp.GradScaler(device.type, enabled=use_amp)
@@ -244,8 +306,9 @@ def fit(config: TrainConfig) -> dict:
         val_loss, val_probs, val_labels = evaluate(
             model, val_loader, criterion, device, use_amp=use_amp
         )
-        aurocs = per_class_auroc(val_labels, val_probs)
-        score = macro_auroc(val_labels, val_probs)
+        metrics = summarize(val_labels, val_probs)
+        aurocs = dict(zip(CLASSES, metrics["auroc"], strict=True))
+        score = metrics["macro_auroc"]
         peak = torch.cuda.max_memory_allocated() / 2**30 if device.type == "cuda" else 0.0
         history.append(
             {
@@ -262,6 +325,8 @@ def fit(config: TrainConfig) -> dict:
         )
         improved = stopper.update(score, epoch)
         if improved:
+            best_metrics = metrics
+            best_thresholds = validation_thresholds(val_labels, val_probs)
             trainable = {k for k, p in model.named_parameters() if p.requires_grad}
             state = {k: v.cpu() for k, v in model.state_dict().items() if k in trainable}
             torch.save(
@@ -280,21 +345,26 @@ def fit(config: TrainConfig) -> dict:
 
     result = {
         "config": asdict(config),
-        "strategy": "linear_probe",
-        "loss": "bce",
+        "strategy": config.strategy,
+        "loss": "weighted_bce" if config.weighted else "bce",
+        "pos_weight": criterion.pos_weight.tolist() if config.weighted else None,
         "classes": CLASSES,
         "normalization": {"mean": mean, "std": std},
         "amp_enabled": use_amp,
         "device": torch.cuda.get_device_name(0) if device.type == "cuda" else "cpu",
-        "trainable_parameters": sum(p.numel() for p in params),
+        "trainable_parameters": sum(p.numel() for p in model.trainable_parameters()),
         "total_parameters": sum(p.numel() for p in model.parameters()),
         "train_images": len(train_loader.dataset),
         "val_images": len(val_loader.dataset),
         "best_epoch": stopper.best_epoch,
         "best_val_macro_auroc": stopper.best,
+        "best_metrics": best_metrics,
+        "best_thresholds": best_thresholds,
         "stopped_early": stopper.should_stop,
         "history": history,
     }
+    if config.backbone == RAD_DINO:
+        result["warning"] = "預訓練看過全部 NIH 影像（含 val 與 test）"
     (run_dir / "history.json").write_text(
         json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n"
     )
