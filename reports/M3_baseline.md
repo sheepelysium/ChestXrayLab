@@ -61,3 +61,14 @@
 沿用 M2 的 facebook/dinov2-base、凍結骨幹、224 px 輸入、增強、初始化、batch 256、AMP、AdamW、初始學習率 0.001、weight decay 0、餘弦退火與種子 42。只改 loss。每組至多 15 輪，以 val macro AUROC 選最高分，同分取最早輪，連續 3 輪未改善即早停。兩種 loss 尺度不同，不能用數值高低判定優劣。
 
 加權組須先完成 T02、T03 及 T07，核對正式機任務並取得指定訓練授權。以相同選閾值規則分別報告兩組，再依同序病人抽樣計算加權組減 BCE 的配對差值及 95% 區間。尚無加權組結果，不能推論是否改善。
+
+## 基準追溯
+
+T07 前於 787302f 以 jobs.py 核對原 linear_probe 正式任務通過，四份產物 SHA-256 與保存紀錄相同。T07 更新共用 train.py 後，原任務對現行程式會顯示輸入變更，依下列歷史版本及雜湊驗證舊產物。不得修改原狀態或重跑。
+
+- M2 訓練程式 `58a99ca10ccca22451f3f8e1303319233bd1b73b`
+- 原任務簽章 `82fd562909a10d74d3a7b06baf11abe98fd49f472aef50d4caa8763df13124ab`
+- reports/runs/linear_probe/history.json `8186a3139aaec23db0dbf3aa6870db62aaf892c306bb3bfad985cff97c0a76fb`
+- reports/runs/linear_probe/curves.png `c7501f1a649ed60876bfde2bfa0236a0473ce378e9b8e459e4f81cb42303fb8f`
+- checkpoints/linear_probe/best.pt `e2025be310bfbd7042137412bb9296cd040d72fb206c2279a161f7eac0844df9`
+- checkpoints/linear_probe/val_probs.npy `00a9e65ad04ea76833e9c35d2e84f1df8b92b43e49fda280a3d23ee9ab9966ef`
