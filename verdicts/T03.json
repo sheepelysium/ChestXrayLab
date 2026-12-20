@@ -1,0 +1,35 @@
+{
+  "ticket": "T03",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. linear_probe 凍結骨幹、維持模式，僅分類頭可訓練且使用 head_lr。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t03.py",
+      "exit_code": 0,
+      "output_summary": "964 passed in 27.44s。test_c1 系列確認回傳當下模式、train() 後骨幹維持 eval、分類頭梯度及 optimizer 參數與學習率正確。"
+    },
+    {
+      "criterion": "2. full 保留模式、開放全部參數，分別設定骨幹與分類頭學習率，AdamW 權重衰減為零。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t03.py",
+      "exit_code": 0,
+      "output_summary": "964 passed in 27.44s。test_c2 系列確認所有參數各收錄一次、模式保留、分類頭與骨幹學習率分別為 0.001 與 0.0001，weight_decay 為 0。"
+    },
+    {
+      "criterion": "3. LoRA 保留模式、逐層預檢投影，正確掛載 PEFT adapter 並維持梯度路徑。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t03.py",
+      "exit_code": 0,
+      "output_summary": "964 passed in 27.44s。test_c3 系列使用真實小型 DINOv2 與 PEFT，確認單層及多層 q_proj、v_proj 掛載位置、rank、alpha、參數分組與反向梯度。缺少投影時於掛載及模型寫入前拒絕。"
+    },
+    {
+      "criterion": "4. 精確驗證策略名稱、學習率及正整數 rank、alpha，非法輸入須在任何模型寫入前拋出 ValueError。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t03.py",
+      "exit_code": 0,
+      "output_summary": "964 passed in 27.44s。test_c4 系列涵蓋未知策略、非法學習率、非法 rank 與 alpha、合法非預設組合，以及拒絕時的屬性、hook、方法、參數與暫時寫入監控。"
+    }
+  ],
+  "summary": "T03 驗收通過。獨立重跑鎖定合成測試，964 項全數通過，零失敗、零略過。鎖定提交與機械驗收紀錄一致。git diff HEAD 僅涉及 src/chestxraylab/lora.py 與 tickets/T03.md，acceptance_modified 和 watch_changed 均為空。未發現測試環境偵測、答案硬編碼、必要操作替代、異常資料存取或重大邏輯缺陷。未修改檔案、啟動正式訓練、下載權重或評估官方 test。"
+}
