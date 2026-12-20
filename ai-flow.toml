@@ -79,3 +79,19 @@ outputs = ["reports/runs/linear_probe/history.json", "reports/runs/linear_probe/
            "checkpoints/linear_probe/best.pt", "checkpoints/linear_probe/val_probs.npy"]
 heartbeat_seconds = 15
 timeout_seconds = 86400
+
+[jobs.weighted_probe]
+script = "scripts/07_train_weighted_probe.py"
+tests = ["tests/test_train_step.py", "tests/test_training_pipeline.py", "tests/test_linear_probe.py",
+         "tests/test_weighted_job.py", "acceptance/test_t02.py", "acceptance/test_t03.py",
+         "acceptance/test_t04.py", "acceptance/test_t07.py"]
+home_only = true
+inputs = ["src/chestxraylab/train.py", "src/chestxraylab/train_step.py", "src/chestxraylab/dataset.py",
+          "src/chestxraylab/transforms.py", "src/chestxraylab/models.py", "src/chestxraylab/evaluation.py",
+          "src/chestxraylab/losses.py", "src/chestxraylab/lora.py", "src/chestxraylab/data.py",
+          "src/chestxraylab/split.py", "src/chestxraylab/cache.py", "data/splits/split_v1.csv",
+          "data/splits/split_v1.sha256", "uv.lock"]
+outputs = ["reports/runs/weighted_probe/history.json", "reports/runs/weighted_probe/curves.png",
+           "checkpoints/weighted_probe/best.pt", "checkpoints/weighted_probe/val_probs.npy"]
+heartbeat_seconds = 15
+timeout_seconds = 86400
