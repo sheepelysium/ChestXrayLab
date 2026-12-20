@@ -26,7 +26,7 @@ from chestxraylab.evaluation import summarize, validation_thresholds
 from chestxraylab.lora import configure_strategy, validate_strategy
 from chestxraylab.losses import build_loss
 from chestxraylab.models import DINOV2, ChestXrayClassifier, build_linear_probe, load_normalization
-from chestxraylab.train_step import train_step
+from chestxraylab.train_step import train_step, validate_micro_batch_size
 from chestxraylab.transforms import INPUT_SIZE, build_transform
 
 matplotlib.use("Agg")
@@ -204,7 +204,7 @@ def plot_curves(history: list[dict], out: Path) -> None:
     plt.close(fig)
 
 
-def fit(config: TrainConfig) -> dict:
+def fit(config: TrainConfig, *, micro_batch_size: int | None = None) -> dict:
     """依指定策略微調分類器，回傳整次訓練的紀錄。
 
     輸出：
@@ -215,10 +215,12 @@ def fit(config: TrainConfig) -> dict:
 
     Args:
         config: 訓練設定。
+        micro_batch_size: 訓練時每段的影像數上限，預設整批計算。
 
     Returns:
         寫進 ``history.json`` 的內容。
     """
+    validate_micro_batch_size(micro_batch_size)
     validate_strategy(
         config.strategy,
         head_lr=config.lr,
@@ -239,6 +241,8 @@ def fit(config: TrainConfig) -> dict:
     # Windows 路徑可因大小寫或尾端空格、句點而指向同一目錄。
     name_key = config.name.rstrip(" .").casefold()
     if name_key in ("linear_probe", "weighted_probe"):
+        if micro_batch_size is not None:
+            raise ValueError("分段訓練須使用獨立的實驗名稱")
         if config != TrainConfig(name_key, weighted=name_key == "weighted_probe"):
             raise ValueError("變更正式實驗設定須使用獨立名稱")
     if config.limit is not None and config.limit <= 0:
@@ -285,6 +289,7 @@ def fit(config: TrainConfig) -> dict:
     scaler = torch.amp.GradScaler(device.type, enabled=use_amp)
     stopper = EarlyStopping(config.patience)
 
+    step_options = {} if micro_batch_size is None else {"micro_batch_size": micro_batch_size}
     history: list[dict] = []
     for epoch in range(1, config.max_epochs + 1):
         if device.type == "cuda":
@@ -296,7 +301,16 @@ def fit(config: TrainConfig) -> dict:
             images = images.to(device, non_blocking=True)
             targets = targets.to(device, non_blocking=True)
             scale = scaler.get_scale()
-            loss = train_step(model, images, targets, criterion, optimizer, scaler, use_amp=use_amp)
+            loss = train_step(
+                model,
+                images,
+                targets,
+                criterion,
+                optimizer,
+                scaler,
+                use_amp=use_amp,
+                **step_options,
+            )
             if scaler.get_scale() >= scale:
                 scheduler.step()
             running += loss * len(images)
@@ -362,6 +376,7 @@ def fit(config: TrainConfig) -> dict:
         "best_thresholds": best_thresholds,
         "stopped_early": stopper.should_stop,
         "history": history,
+        **step_options,
     }
     if config.backbone == RAD_DINO:
         result["warning"] = "預訓練看過全部 NIH 影像（含 val 與 test）"

@@ -10,6 +10,12 @@ import torch
 from torch import nn
 
 
+def validate_micro_batch_size(size: int | None) -> None:
+    """分段上限只接受正整數或 None。"""
+    if size is not None and (isinstance(size, bool) or not isinstance(size, int) or size <= 0):
+        raise ValueError("micro_batch_size 必須是正整數或 None")
+
+
 def train_step(
     model: nn.Module,
     images: torch.Tensor,
@@ -19,6 +25,7 @@ def train_step(
     scaler: torch.amp.GradScaler,
     *,
     use_amp: bool,
+    micro_batch_size: int | None = None,
 ) -> float:
     """用一個 batch 更新模型一次，回傳這個 batch 的 loss。
 
@@ -42,14 +49,27 @@ def train_step(
         optimizer: 最佳化器。
         scaler: 混合精度用的梯度縮放器。
         use_amp: 是否啟用混合精度。
+        micro_batch_size: 每段最多處理的影像數。分段時 criterion 須回傳逐樣本等權平均。
 
     Returns:
         這個 batch 的 loss，Python ``float``（更新參數之前算出來的那個值）。
     """
+    validate_micro_batch_size(micro_batch_size)
+    batch_size = len(images)
+    if micro_batch_size is None or micro_batch_size >= batch_size:
+        batches = ((images, targets),)
+    else:
+        batches = zip(images.split(micro_batch_size), targets.split(micro_batch_size), strict=True)
+
     optimizer.zero_grad(set_to_none=True)
-    with torch.autocast(device_type=images.device.type, enabled=use_amp):
-        loss = criterion(model(images), targets)
-    scaler.scale(loss).backward()
+    total_loss = 0.0
+    for x, y in batches:
+        with torch.autocast(device_type=images.device.type, enabled=use_amp):
+            loss = criterion(model(x), y)
+        if len(x) != batch_size:
+            loss = loss * (len(x) / batch_size)
+        scaler.scale(loss).backward()
+        total_loss = total_loss + loss.detach()
     scaler.step(optimizer)
     scaler.update()
-    return loss.item()
+    return total_loss.item()

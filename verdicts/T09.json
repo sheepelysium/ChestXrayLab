@@ -1,0 +1,35 @@
+{
+  "ticket": "T09",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 分段順序、加權 loss、參數更新與凍結參數正確",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t09.py",
+      "exit_code": 0,
+      "output_summary": "40 項全數通過。其中 6 項整批等價測試涵蓋 None、不同分段大小及不足末段，loss 與參數更新符合指定容差。"
+    },
+    {
+      "criterion": "2. 梯度清除、autocast、逐段反傳及整批更新順序正確",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t09.py",
+      "exit_code": 0,
+      "output_summary": "3 項相關測試通過。確認每批清除一次梯度、逐段立即反傳、末端更新一次，模擬四倍 AMP 縮放後參數更新等同整批。"
+    },
+    {
+      "criterion": "3. fit 分段接線、排程、驗證批量及歷史紀錄正確",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t09.py",
+      "exit_code": 0,
+      "output_summary": "合成 fit 整合測試通過。訓練批量維持 5、5、3，驗證批量維持 5、1，模擬溢位時排程未前進。指定分段時正確寫入 history.json，省略或傳入 None 時維持舊輸出。"
+    },
+    {
+      "criterion": "4. 非法參數與保留名稱防護，以及 T07 和專案回歸",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t09.py ; $env:CUDA_VISIBLE_DEVICES='-1'; $env:HF_HUB_OFFLINE='1'; .cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -q -rs acceptance/test_t07.py tests",
+      "exit_code": 0,
+      "output_summary": "30 項非法參數及保留名稱測試通過，確認拒絕發生在模型、梯度與檔案變動前。T07 與專案回歸共 181 項通過，1 項 GPU 專用測試依 CPU 限制略過。"
+    }
+  ],
+  "summary": "T09 驗收通過。鎖定提交與機械驗收紀錄一致，40 項鎖定測試全數通過。獨立檢查實作確認分段權重、梯度累積、排程與紀錄邏輯正確，未發現硬編碼、測試環境偵測、異常資料存取或受保護檔案變更。acceptance_modified 與 watch_changed 均為空。提醒：tests/test_train_step.py:134 的 GPU 專用回歸依本票 CPU 限制略過，實際 CUDA 行為未驗證。"
+}

@@ -1,0 +1,25 @@
+{
+  "ticket": "T09",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T09",
+  "lock_commit": "d914ea86ed07f92437c9e42f30a4b70cb9f5f4ff",
+  "spec_check": "pass",
+  "expected_tests": 40,
+  "executed": {
+    "tests": 40,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmph8fngprj\\junit.xml acceptance/test_t09.py",
+  "exit_code": 0,
+  "output_tail": "........................................                                 [100%]\n40 passed in 4.95s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-20T05:15:36+00:00"
+}
