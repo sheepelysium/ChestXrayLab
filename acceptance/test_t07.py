@@ -425,3 +425,92 @@ def test_c4_reserved_baseline_name(isolated, changes):
     config = train.TrainConfig(name='linear_probe', **changes)
     with pytest.raises(ValueError):
         train.fit(config)
+
+@pytest.mark.parametrize('scenario', ['precision', 'tie'])
+def test_c3_best_epoch_evidence(isolated, monkeypatch, scenario):
+    """驗收標準 3：後輪勝出或同分時，兩組統計必須同時對應真正最佳輪。"""
+    _, record, labels, scores, best, _ = _run(
+        isolated, monkeypatch, 'full', True, DINO, scenario
+    )
+    for key, metric in [('best_metrics', summarize), ('best_thresholds', validation_thresholds)]:
+        expected = metric(labels, scores[best])
+        assert record[key].keys() == expected.keys()
+        for field, value in expected.items():
+            assert record[key][field] == pytest.approx(value, rel=0, abs=1e-12)
+
+def test_c4_default_probe_guard(isolated, monkeypatch):
+    """驗收標準 4：原設定可達模型建構，已有成果則不得觸碰。"""
+    config = train.TrainConfig(name='linear_probe')
+    assert config.strategy == 'linear_probe' and config.weighted is False
+    class ReachedModel(Exception):
+        pass
+    def probe(name):
+        assert name == DINO
+        raise ReachedModel
+    monkeypatch.setattr(train, 'load_normalization', lambda name: ((0.,)*3, (1.,)*3))
+    monkeypatch.setattr(train, 'build_linear_probe', probe)
+    monkeypatch.setattr(train, 'make_loader', lambda *a, **k: DataLoader(
+        _SyntheticDataset(torch.tensor([[0., 1.], [1., 0.]]).repeat(1, 7), 28)))
+    with pytest.raises(ReachedModel):
+        train.fit(config)
+    paths = [isolated / folder / config.name / file for folder, file in
+             [('weights', 'best.pt'), ('weights', 'val_probs.npy'),
+              ('runs', 'history.json'), ('runs', 'curves.png')]]
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(path.name.encode())
+    with pytest.raises(FileExistsError):
+        train.fit(config)
+    assert all(path.read_bytes() == path.name.encode() for path in paths)
+
+@pytest.mark.parametrize('strategy', ['linear_probe', 'full', 'lora'])
+@pytest.mark.parametrize('changes', [{'backbone_lr': 0}, {'backbone_lr': 0.001},
+                                     {'rank': 0}, {'alpha': 0}])
+def test_c4_common_limits_before_io(isolated, strategy, changes):
+    """驗收標準 4：三種策略都必須在讀資料前檢查共用參數。"""
+    config = train.TrainConfig(name='invalid_common', strategy=strategy, **changes)
+    with pytest.raises(ValueError):
+        train.fit(config)
+
+def test_c2_weighted_probe_defaults_protect_baseline(isolated, monkeypatch):
+    """驗收標準 2、3、4：正式 M3 參數走合成流程，不覆寫任何 M2 成果。"""
+    config = train.TrainConfig(name='weighted_probe', weighted=True)
+    assert config.limit is None and config.strategy == 'linear_probe'
+    paths = [isolated / folder / 'linear_probe' / file for folder, file in
+             [('weights', 'best.pt'), ('weights', 'val_probs.npy'),
+              ('runs', 'history.json'), ('runs', 'curves.png')]]
+    for path in paths:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(path.name.encode())
+    labels = {'train': torch.tensor([[1., 0.], [0., 1.], [0., 1.], [0., 1.]]).repeat(1, 7),
+              'val': torch.tensor([[0., 1.], [1., 0.]]).repeat(2, 7)}
+    def probe(name):
+        assert name == DINO
+        model = ChestXrayClassifier(_backbone())
+        model.freeze_backbone()
+        return model
+    def loader(split, config, mean, std):
+        assert split in labels and config.limit is None and config.input_size == 224
+        return DataLoader(_SyntheticDataset(labels[split], 224), batch_size=config.batch_size)
+    calls = []
+    actual_step = train.train_step
+    def step(model, images, targets, criterion, *args, **kwargs):
+        assert criterion.pos_weight.tolist() == pytest.approx([3., 1/3]*7)
+        calls.append(True)
+        return actual_step(model, images, targets, criterion, *args, **kwargs)
+    monkeypatch.setattr(train, 'load_normalization', lambda name: ((0.,)*3, (1.,)*3))
+    monkeypatch.setattr(train, 'build_linear_probe', probe)
+    monkeypatch.setattr(train, 'make_loader', loader)
+    monkeypatch.setattr(train, 'train_step', step)
+    train.fit(config)
+    record = json.loads((isolated / 'runs' / config.name / 'history.json').read_text(encoding='utf-8'))
+    assert calls and len(calls) == len(record['history'])
+    assert record['config'] == asdict(config)
+    assert record['loss'] == 'weighted_bce'
+    assert record['pos_weight'] == pytest.approx([3., 1/3]*7)
+    checkpoint = isolated / 'weights' / config.name
+    probs = np.load(checkpoint / 'val_probs.npy', allow_pickle=False)
+    assert record['best_metrics'] == summarize(labels['val'].numpy(), probs)
+    assert record['best_thresholds'] == validation_thresholds(labels['val'].numpy(), probs)
+    assert torch.load(checkpoint / 'best.pt', map_location='cpu', weights_only=True)['epoch'] == record['best_epoch']
+    assert all(path.read_bytes() == path.name.encode() for path in paths)
