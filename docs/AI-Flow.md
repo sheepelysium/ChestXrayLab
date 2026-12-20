@@ -29,3 +29,9 @@ Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python
 - 完整流程先驗基準與模型，再由 verifier 產生測試及空殼、盲寫與核規格。鎖定前每條要有實際執行的紅燈測試。通過規格檢查後才建立 `accept/Txx`。實作者不得更動 scripts/、prompts/、流程設定、基準證據、受保護檔案、驗收或既有測試。
 - 實作後依次做鎖定驗收、完整 tests/、跨票回歸與獨立工作階段 Review。一般失敗最多三輪，鎖定後規格問題直接停止該票及下游，保留 WIP 交由使用者決定。工具、登入、額度或逾時錯誤停止該批，排除後從原票狀態恢復。禁止重建或移動驗收標籤。
 - [工程紀錄](../reports/AI-Flow.md) 匯整既有成果與限制。開發中先分開實驗與純程式票；依賴正式結果的票必須列出「需要任務」或依賴已有結果的前置票。後續模型實驗須另行接上受管理任務，不能由實作者自行啟動。
+
+## M3 加權線性探測
+
+家中正式機使用 Python 3.11 與鎖定環境。先依 [M3 基準](../reports/M3_baseline.md#基準追溯) 核對 M2 歷史任務，再以 `python scripts/jobs.py status weighted_probe` 確認狀態。有效結果不重跑。
+
+只在尚無結果且獲當次指定授權時，依序執行 `python scripts/jobs.py check weighted_probe` 與 `python scripts/jobs.py start weighted_probe`。啟動前須確認 CUDA、鎖定切分、影像快取、DINOv2 本機版本與基準產物。訓練入口也會離線複查。以 status 監控至結束，若失敗保留現場，重啟須重新授權。不可用新程式重算舊簽章來取代歷史紀錄。

@@ -17,7 +17,7 @@
 
 ## 工程進度
 
-[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 已結案，[T01](tickets/T01.md) 報告產生器已通過[獨立審查](verdicts/T01.json)。詳見[正式報告](reports/M2_summary.md)與[逐類分析、環境及限制](reports/M2_analysis.md)。加權 BCE、三種微調策略、胸管統計與獨立拍攝方式基線已通過鎖定前規格審查，尚未鎖定或實作。共用訓練流程依賴前兩項。模型比較及最終 test 皆未執行。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
+[T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 已結案，[T01](tickets/T01.md) 報告產生器已通過[獨立審查](verdicts/T01.json)。詳見[正式報告](reports/M2_summary.md)與[逐類分析、環境及限制](reports/M2_analysis.md)。[T02 加權 BCE](tickets/T02.md)、[T03 微調策略](tickets/T03.md)、[T07 共用訓練](tickets/T07.md) 已驗收。[M3 比較報告](reports/M3_summary.md) 沿用 M2 基準，另訓練一次加權線性分類頭。M4、M5 正式比較尚未執行。T06 分群與拍攝方式基線尚未鎖定。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
 
 ## 資料
 
@@ -37,7 +37,10 @@ $env:PYTHONIOENCODING = "utf-8"
 uv sync --locked
 uv run --locked python scripts/handoff.py --check
 uv run --locked python scripts/jobs.py status linear_probe
+uv run --locked python scripts/jobs.py status weighted_probe
 ```
+
+T07 改動共用訓練程式，舊 linear_probe 會顯示輸入變動，依 [M2 原版本與四份雜湊](reports/M3_baseline.md#基準追溯) 核實。保留原任務狀態與有效成果。
 
 只有準備首次訓練且沒有既有成果時才執行 `uv run --locked python scripts/jobs.py check linear_probe`，須通過主機與 CUDA 測試。授權、長任務及失敗處理見 [AI-Flow 操作](docs/AI-Flow.md)。確認每個版本的 test 資格後，僅在 M6 評估一次。
 
