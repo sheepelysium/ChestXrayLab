@@ -1,0 +1,42 @@
+{
+  "ticket": "T06",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 固定閾值、分群統計及病人識別碼原值",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t06.py",
+      "exit_code": 0,
+      "output_summary": "test_c1_* 全部通過。病人識別碼保留大小寫、空白及前導零。額外重驗前次 float32 精度案例，正確得到 TP=0、FN=1、recall=0、區間 [0,0]。"
+    },
+    {
+      "criterion": "2. 空群統計及無效輸入驗證",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t06.py",
+      "exit_code": 0,
+      "output_summary": "test_c2_* 全部通過。空群、非法標記、非有限機率、長度不符及閾值越界均符合規格，未標註列亦先完成驗證。"
+    },
+    {
+      "criterion": "3. 獨立拍攝方式基線及訓練資料驗證",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t06.py",
+      "exit_code": 0,
+      "output_summary": "test_c3_* 與相關 test_c5_* 全部通過。逐欄陽性比例、查詢順序、大小寫限制、缺少拍攝方式及空訓練集錯誤訊息均符合規格。"
+    },
+    {
+      "criterion": "4. 共同病人重抽、配對差值及百分位區間",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t06.py",
+      "exit_code": 0,
+      "output_summary": "test_c4_* 全部通過。實際共同重抽得到兩組區間 [0.5,0.95]、[0.05,0.5]及差值區間 [0,0.9]。有效輪數、全未標註及非法 draws 處理正確。"
+    },
+    {
+      "criterion": "5. 全空輸入、預設重抽次數及空查詢驗證",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t06.py",
+      "exit_code": 0,
+      "output_summary": "test_c5_* 全部通過。全空輸入不重抽，預設實際執行 2,000 次重抽。合法空查詢保留 (0,C) 形狀，非法訓練資料仍會被拒絕。"
+    }
+  ],
+  "summary": "複審通過。獨立執行鎖定測試共 181 passed，耗時 1.10 秒。前次閾值精度缺陷已修復，額外合成案例驗證通過。鎖定版本與機械驗收紀錄一致，acceptance_modified 與 watch_changed 均為空。未發現作弊、硬編碼答案、異常資料存取或受保護流程異動。全程唯讀，未執行正式訓練、下載權重或評估官方 test。"
+}

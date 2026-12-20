@@ -1,0 +1,25 @@
+{
+  "ticket": "T06",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T06",
+  "lock_commit": "b75956f0178117363b3b5c55fd1611ab749d2eb9",
+  "spec_check": "pass",
+  "expected_tests": 181,
+  "executed": {
+    "tests": 181,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmp9n0whxbp\\junit.xml acceptance/test_t06.py",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 39%]\n........................................................................ [ 79%]\n.....................................                                    [100%]\n181 passed in 1.18s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-20T19:21:26+00:00"
+}
