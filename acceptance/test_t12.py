@@ -254,3 +254,26 @@ def test_c3_preserve_state_and_remove_only_own_hooks(frozen, input_grad, fault):
         _assert_tensor_unchanged(pixels, original)
     finally:
         handle.remove()
+
+def test_c2_use_layer_output_and_native_grid():
+    class ShiftScale(nn.Module):
+        def forward(self, x):
+            return 2 * x + 1
+
+    class PatchModel(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.norm1 = ShiftScale()
+
+        def forward(self, x):
+            patches = torch.nn.functional.avg_pool2d(x, 2).flatten(2).transpose(1, 2)
+            tokens = self.norm1(torch.cat([patches[:, :1], patches], dim=1))
+            return tokens[:, 1:].sum(dim=1)
+
+    model = PatchModel().eval()
+    pixels = torch.arange(4, dtype=torch.float32).view(1, 1, 2, 2)
+    pixels = pixels.repeat_interleave(2, 2).repeat_interleave(2, 3)
+    probs, maps = predict_with_maps(model, pixels, model.norm1, [(0, 0)])
+    assert maps[0, 0].shape == (2, 2)
+    np.testing.assert_allclose(maps[0, 0], [[1, 3], [5, 7]], atol=1e-6, rtol=1e-5)
+    np.testing.assert_allclose(probs, torch.tensor([[16.0]]).sigmoid().numpy(), atol=1e-6)
