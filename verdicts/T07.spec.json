@@ -1,130 +1,86 @@
 {
   "ticket": "T07",
-  "verdict": "fail",
-  "reasons": [
-    "4 個必須先處理的規格問題"
-  ],
+  "verdict": "pass",
+  "reasons": [],
   "tests": [
     "acceptance/test_t07.py"
   ],
-  "fingerprint": "85ad228b40dbc8de8533b12769541111f34635ae979c02fcf8455e7f3b866559",
+  "fingerprint": "16fde8315f98e4ac1a8c4747beeed1edd4a4d3a81e310d0dc3ee76f04cc4df0e",
   "verifier": "codex_review",
-  "checked_at": "2026-12-20T03:44:43+00:00",
-  "summary": "建議暫緩鎖定。最嚴重的是最佳輪指標只驗證第一輪勝出的情境，固定保存第一輪指標也能過關，與目標要求的最佳輪一致性不符。另有 M2 基準保護、策略參數事前檢查及正式 M3 設定的驗收缺口。",
+  "checked_at": "2026-12-20T03:48:43+00:00",
+  "summary": "四項原阻塞均已補上必要驗收證據，複審通過。新增案例能辨識最佳輪統計未更新、M2 成果遭覆寫、跨策略預檢不足及正式 M3 入口失效。另有一項離線替身限制，建議改善，但不影響本次鎖定。",
   "issues": [
     {
       "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T07.md:8、10、15；acceptance/test_t07.py:236-247、308-312、324-330、358-368",
-      "detail": "acceptance/test_t07.py::test_c3_history_and_best_validation_metrics 的所有案例均使用預設 first，最佳輪永遠是第一輪。acceptance/test_t07.py::test_c2_fit_train_only_and_best_checkpoint[precision-full] 雖選第二輪，卻未檢查 best_metrics、best_thresholds。若實作只在第一輪寫入這兩欄，之後只更新權重與機率，全部案例仍可通過，正式報告將混用不同輪次的結果。",
-      "suggestion": "將 acceptance/test_t07.py:358-368 的最佳指標及閾值比對移入第 305 行之前的共用檢查，讓 first、tie、precision 都執行。以各情境獨立指定的 best 索引取得預期結果。",
-      "evidence": "tickets/T07.md:8 明訂最佳輪另存 T04 的 val 逐類與 macro 指標、盛行率及閾值資訊。",
-      "id": "T07-BEST-METRICS"
-    },
-    {
-      "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T07.md:10、16；acceptance/test_t07.py:117-131、150-158、398-427；tests/test_linear_probe.py:30-46",
-      "detail": "acceptance/test_t07.py::test_c4_reserved_baseline_name 只執行非法設定，合法的全部預設設定僅建立物件。所有成功的 fit 又使用 fixture_* 名稱。若 fit 一律拒絕 linear_probe，或合法預設設定遇到既有基準成果時直接覆寫，這些測試仍能通過。既有重複執行測試只在 probe 名稱預置 best.pt，無法證明保留名稱及比較實驗不會改寫 M2。",
-      "suggestion": "在 acceptance/test_t07.py:427 後新增離線案例。先以空暫存目錄及全部預設 linear_probe 確認能進入既有建構流程，再於暫存目錄預置 M2 四份成果並記錄原始位元組，驗證同名重跑沿用既有拒絕行為，另執行 weighted_probe 合成流程並逐檔確認 M2 內容不變。",
-      "evidence": "tickets/T07.md:10 指定全部預設為唯一合法組合，並禁止改寫 M2 成果。docs/AI-Flow.md:11-13 明列已有產物禁止開始及四份成果。",
-      "id": "T07-M2-PROTECTION"
-    },
-    {
-      "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T07.md:10、16；tickets/T03.md:16；acceptance/test_t07.py:371-395",
-      "detail": "acceptance/test_t07.py::test_c4_reject_invalid_before_loading 只用 full 檢查學習率，只用 lora 檢查 rank、alpha。T03 明訂這些限制適用全部策略。若 fit 在載入前只檢查各策略直接用到的欄位，linear_probe 搭配 backbone_lr=0、full 搭配 rank=0 或 lora 搭配 backbone_lr=lr 均可先讀取權重與資料，現有測試無法攔截。",
-      "suggestion": "在 acceptance/test_t07.py:379-388 將 backbone_lr=0、backbone_lr=lr、rank=0、alpha=0 的代表反例套用至三種策略，沿用 isolated 的禁止載入替身及 ValueError 斷言。",
-      "evidence": "tickets/T03.md:16 明定所有策略都要求 0 < backbone_lr < head_lr，rank 和 alpha 皆為正整數。",
-      "id": "T07-ALL-STRATEGY-PREFLIGHT"
-    },
-    {
-      "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T07.md:8、10、14-15；acceptance/test_t07.py:150-158、315-330",
-      "detail": "acceptance/test_t07.py::test_c3_history_and_best_validation_metrics[linear_probe-True-facebook/dinov2-base] 使用 fixture_linear_probe，並改動解析度、學習率、輪數、limit 等設定。沒有案例以正式 M3 名稱 weighted_probe 且只開啟 weighted=True 呼叫 fit。若實作誤拒絕正式名稱，或僅在 limit 有值時才能估計訓練權重，整套測試仍會通過，M3 正式入口卻無法使用。",
-      "suggestion": "在 acceptance/test_t07.py:324 前新增正式設定的合成案例，使用 TrainConfig(name=\"weighted_probe\", weighted=True)，保留 limit=None 及其餘 M2 預設，讓離線 loader 只供應小量合成資料，驗證實際 criterion、history.json 與輸出名稱。可與 M2 成果保護案例共用情境。",
-      "evidence": "tickets/T07.md:10 明訂 M3 名稱 weighted_probe，只開啟 weighted=True。",
-      "id": "T07-M3-ENTRY"
-    },
-    {
-      "type": "test_vs_criterion",
       "severity": "warning",
-      "where": "tickets/T07.md:8、15；acceptance/test_t07.py:343-353",
-      "detail": "acceptance/test_t07.py::test_c3_history_and_best_validation_metrics 僅檢查時間非負與大小關係。若每輪 train_seconds、epoch_seconds 都固定寫 0，仍會通過，無法證明有記錄實際耗時。",
-      "suggestion": "在 acceptance/test_t07.py:343-353 增加可控制的計時來源，讓合成訓練和驗證各消耗已知且不同的時間，核對兩輪耗時及整輪包含驗證的關係。",
-      "evidence": "tickets/T07.md:8 要求每輪記錄時間，tickets/T01.md:11 指定 epoch_seconds 包含驗證。",
-      "id": "T07-TIMING"
-    },
-    {
-      "type": "test_vs_criterion",
-      "severity": "warning",
-      "where": "tickets/T07.md:8、10、13；acceptance/test_t07.py:89-114",
-      "detail": "acceptance/test_t07.py::test_c1_prepare_experiment 只提供合法二維二元標籤。若整合層先將 0.5 強制轉成整數，或把三維標籤攤平成二維，再交給 T02，現有合法案例及 T02 自身回歸都無法發現這項輸入契約偏差。",
-      "suggestion": "於 acceptance/test_t07.py:114 後補上含 0.5 的二維標籤及三維標籤，透過正式 prepare_experiment 驗證沿用 T02 的 ValueError 行為。",
-      "evidence": "tickets/T07.md:8 指定二維 0/1 Tensor，tickets/T02.md:6 已定義兩種模式均拒絕非二維及非二元標籤。",
-      "id": "T07-TARGET-CONTRACT"
-    },
-    {
-      "type": "ambiguous",
-      "severity": "question",
-      "where": "tickets/T07.md:10、16；acceptance/test_t07.py:398-427",
-      "detail": "weighted_probe 已指定為 M3 正式名稱，但唯一明文保留的名稱是 linear_probe。尚未說明 weighted_probe 搭配 weighted=False 或其他非預設設定時，是否也須拒絕。這會影響正式 M3 名稱能否被其他實驗占用。",
-      "suggestion": "在 tickets/T07.md:10 明列 weighted_probe 是否同樣保留。若保留，於第 16 行補上唯一合法組合，並在 acceptance/test_t07.py:427 後加入偏離設定的拒絕案例。若不保留，明列它僅為正式執行時的命名約定。",
-      "evidence": "盲寫 open_questions 第 5 項。",
-      "id": "T07-WEIGHTED-NAME"
+      "where": "tickets/T07.md:8、10；acceptance/test_t07.py:123-130、191-199、475-508",
+      "detail": "acceptance/test_t07.py::test_c2_weighted_probe_defaults_protect_baseline 僅替換 build_linear_probe，仍禁止 AutoModel.from_pretrained。若加權 linear_probe 採用未凍結骨幹再交由 T03 設定，符合目標且能通過既有合成案例，卻會在新增正式 M3 案例被離線防護攔截。現有 build_linear_probe 路徑仍可完成交付，因此不列阻塞。",
+      "suggestion": "在 acceptance/test_t07.py:503-508 附近同步替換 AutoModel.from_pretrained，沿用第 191-193 行的合成骨幹方式，核對來源為 DINO，保留禁止真實下載與正式資料存取的防護。",
+      "evidence": "tickets/T07.md:8 僅明訂無權重 linear_probe 保留原有建構方式。既有 _run 同時提供兩種離線模型入口。",
+      "id": "T07-M3-OFFLINE-BUILDER"
     }
   ],
   "downgraded": 0,
   "examples": [
     {
       "criterion": "1. 四列二欄 train_targets=[[1,0],[0,1],[0,1],[0,1]] 時 weighted=True 回傳同裝置 [3,1/3] 正類權重，weighted=False 不加權。T03 三種策略的可訓練參數集合與 optimizer 對齊，full 骨幹與頭分別使用 backbone_lr 和 lr。全部參數組沿用 weight_decay。",
-      "input": "四列二欄指定標籤，strategy 分別為 linear_probe、full、lora，weighted 分別為 True、False，lr=0.003、backbone_lr=0.0002、weight_decay=0.037、rank=2、alpha=6。",
-      "expected": "回傳 BCEWithLogitsLoss 與 AdamW。加權時正類權重為同裝置的 [3,1/3]，非加權為 None。三種策略可訓練參數分別為分類頭、全部參數、LoRA A/B 與分類頭。optimizer 完整且不重複，full 骨幹學習率為 0.0002，其餘為 0.003，全部參數組衰減為 0.037。",
-      "test": "acceptance/test_t07.py::test_c1_prepare_experiment"
+      "input": "四列二欄指定標籤，full、weighted=True、lr=0.003、backbone_lr=0.0002、weight_decay=0.037。",
+      "expected": "正類權重為同裝置的 [3,1/3]，全部參數可訓練且各入 optimizer 一次，骨幹與頭分別使用 0.0002、0.003，所有參數組權重衰減為 0.037。",
+      "test": "acceptance/test_t07.py::test_c1_prepare_experiment[True-full]"
+    },
+    {
+      "criterion": "1. 四列二欄 train_targets=[[1,0],[0,1],[0,1],[0,1]] 時 weighted=True 回傳同裝置 [3,1/3] 正類權重，weighted=False 不加權。T03 三種策略的可訓練參數集合與 optimizer 對齊，full 骨幹與頭分別使用 backbone_lr 和 lr。全部參數組沿用 weight_decay。",
+      "input": "指定標籤，lora、weighted=False、rank=2、alpha=6、weight_decay=0.037。",
+      "expected": "BCE 的 pos_weight 為 None，僅分類頭與 q_proj、v_proj 的低秩 A/B 矩陣可訓練，optimizer 完整涵蓋且不重複。",
+      "test": "acceptance/test_t07.py::test_c1_prepare_experiment[False-lora]"
     },
     {
       "criterion": "2. 以小型合成 DINOv2 骨幹、合成 train/val 暫存目錄檢查 fit 實際取用 train 類別比而非 val，並且設定 full、lora 所存權重鍵各自只含所有可訓練參數，LoRA 低秩矩陣與分類頭皆有。最佳輪與 val_probs 一致。",
-      "input": "full、lora 加權訓練各兩輪，limit=4，train 各欄正類比例交替為 1/4、3/4，val 各欄為 1/2，原始資料各另附三筆。第一輪分數較佳。",
-      "expected": "實際訓練正類權重為 [3,1/3] 重複七次，train loader 共走訪兩次。best.pt 保存第一輪全部可訓練參數且數值與該輪快照相同，val_probs.npy 完全等於第一輪機率。",
-      "test": "acceptance/test_t07.py::test_c2_fit_train_only_and_best_checkpoint[first-full]"
+      "input": "LoRA 加權訓練兩輪，limit=4，train 各欄正負比例交替為 1:3、3:1，val 各欄均為 1:1，第一輪較佳。",
+      "expected": "實際 criterion 使用 [3,1/3] 重複七次，訓練 loader 共迭代兩次，best.pt 僅保存第一輪分類頭及低秩矩陣，val_probs.npy 等於第一輪驗證機率。",
+      "test": "acceptance/test_t07.py::test_c2_fit_train_only_and_best_checkpoint[first-lora]"
     },
     {
       "criterion": "2. 以小型合成 DINOv2 骨幹、合成 train/val 暫存目錄檢查 fit 實際取用 train 類別比而非 val，並且設定 full、lora 所存權重鍵各自只含所有可訓練參數，LoRA 低秩矩陣與分類頭皆有。最佳輪與 val_probs 一致。",
-      "input": "lora 加權訓練兩輪，兩輪驗證 macro AUROC 相同，預測機率不同。",
-      "expected": "選第一輪，保存該輪 q_proj、v_proj 的 LoRA A/B 矩陣及分類頭，val_probs.npy 保留第一輪機率。",
-      "test": "acceptance/test_t07.py::test_c2_fit_train_only_and_best_checkpoint[tie-lora]"
-    },
-    {
-      "criterion": "2. 以小型合成 DINOv2 骨幹、合成 train/val 暫存目錄檢查 fit 實際取用 train 類別比而非 val，並且設定 full、lora 所存權重鍵各自只含所有可訓練參數，LoRA 低秩矩陣與分類頭皆有。最佳輪與 val_probs 一致。",
-      "input": "full 加權訓練兩輪，每輪驗證 200 筆，第一輪第 1 欄有一組正負排序顛倒，第二輪全部排序正確。",
-      "expected": "依未捨入 macro AUROC 選第二輪，best.pt、best_epoch、最佳分數與 val_probs.npy 均對應第二輪。",
+      "input": "full 加權訓練兩輪，200 筆驗證資料，第二輪 macro AUROC 有微小提升。",
+      "expected": "依未捨入分數選第二輪，best.pt 保存第二輪全部可訓練參數，val_probs.npy 完整等於第二輪機率。",
       "test": "acceptance/test_t07.py::test_c2_fit_train_only_and_best_checkpoint[precision-full]"
     },
     {
       "criterion": "3. 正式紀錄需含 model 設定、strategy、loss、pos_weight、每輪 train_seconds、epoch_seconds、gpu_peak_gb、val_macro_auroc、頂層 best_metrics（T04 summarize 結果）、best_thresholds（T04 validation_thresholds 結果）。microsoft/rad-dino 必須在 history.json 的 warning 標記「預訓練看過全部 NIH 影像（含 val 與 test）」。",
-      "input": "CPU 合成 full、weighted=True、microsoft/rad-dino，兩輪驗證 loss 為 0.6、0.5，第一輪 macro AUROC 較高。",
-      "expected": "history.json 與 fit 回傳一致，config 完整，strategy=full、loss=weighted_bce、pos_weight=[3,1/3] 重複七次，warning 含指定原文。逐輪 loss、AUROC 與輸入一致，時間非負且整輪時間不少於訓練時間，GPU 峰值為 0，最佳指標與閾值取第一輪 T04 結果。",
+      "input": "microsoft/rad-dino、full、weighted=True，以 CPU 合成資料訓練兩輪。",
+      "expected": "history.json 保存完整設定、full、weighted_bce、14 欄正類權重、每輪損失與資源及驗證指標，GPU 峰值為 0，包含指定警語與最佳輪 T04 結果。",
       "test": "acceptance/test_t07.py::test_c3_history_and_best_validation_metrics[full-True-microsoft/rad-dino]"
     },
     {
       "criterion": "3. 正式紀錄需含 model 設定、strategy、loss、pos_weight、每輪 train_seconds、epoch_seconds、gpu_peak_gb、val_macro_auroc、頂層 best_metrics（T04 summarize 結果）、best_thresholds（T04 validation_thresholds 結果）。microsoft/rad-dino 必須在 history.json 的 warning 標記「預訓練看過全部 NIH 影像（含 val 與 test）」。",
-      "input": "CPU 合成 linear_probe、weighted=False、facebook/dinov2-base，使用自訂名稱 fixture_linear_probe。",
-      "expected": "history.json 記錄 strategy=linear_probe、loss=bce、pos_weight=null，兩輪資源及指標完整，最佳指標與閾值對應第一輪。",
-      "test": "acceptance/test_t07.py::test_c3_history_and_best_validation_metrics[linear_probe-False-facebook/dinov2-base]"
+      "input": "兩輪驗證分數極接近，第二輪略高，兩輪機率及閾值不同。",
+      "expected": "best_metrics、best_thresholds 均等於以預先指定的第二輪合成機率及驗證標籤計算的 T04 結果。",
+      "test": "acceptance/test_t07.py::test_c3_best_epoch_evidence[precision]"
+    },
+    {
+      "criterion": "3. 正式紀錄需含 model 設定、strategy、loss、pos_weight、每輪 train_seconds、epoch_seconds、gpu_peak_gb、val_macro_auroc、頂層 best_metrics（T04 summarize 結果）、best_thresholds（T04 validation_thresholds 結果）。microsoft/rad-dino 必須在 history.json 的 warning 標記「預訓練看過全部 NIH 影像（含 val 與 test）」。",
+      "input": "兩輪 macro AUROC 相同，第二輪機率為第一輪乘以 0.5 再加 0.1。",
+      "expected": "保留第一輪為最佳輪，最佳指標與閾值均對應第一輪。",
+      "test": "acceptance/test_t07.py::test_c3_best_epoch_evidence[tie]"
     },
     {
       "criterion": "4. 禁止無效策略與其他模型來源，fit 在讀取權重與資料前拋 ValueError。禁止非基準設定以 linear_probe 正式名稱執行。",
-      "input": "名稱 invalid_trial，分別提供 unknown、FULL、不允許的模型來源、seed=43、full 無效學習率或 lora 無效 rank、alpha。",
-      "expected": "fit 在讀取權重、正規化設定或資料前拋出 ValueError。",
-      "test": "acceptance/test_t07.py::test_c4_reject_invalid_before_loading"
+      "input": "linear_probe、full、lora 各自搭配 backbone_lr=0、backbone_lr=0.001（等於預設 lr）、rank=0 或 alpha=0。",
+      "expected": "共 12 組設定均在載入模型、正規化及資料之前拋 ValueError。",
+      "test": "acceptance/test_t07.py::test_c4_common_limits_before_io"
     },
     {
       "criterion": "4. 禁止無效策略與其他模型來源，fit 在讀取權重與資料前拋 ValueError。禁止非基準設定以 linear_probe 正式名稱執行。",
-      "input": "保留名稱 linear_probe，逐次單獨變更 backbone、input_size、batch_size、lr、weight_decay、max_epochs、patience、workers、use_amp、seed、limit、strategy、weighted、backbone_lr、rank 或 alpha。",
-      "expected": "每一種變更均由 fit 拋出 ValueError，禁止載入外部依賴。",
-      "test": "acceptance/test_t07.py::test_c4_reserved_baseline_name"
+      "input": "TrainConfig(name=\"linear_probe\") 全部採預設值，先使用空暫存目錄，再預置四份 M2 成果。",
+      "expected": "空目錄可進入既有模型建構入口，已有成果時拋 FileExistsError，四份檔案原始內容全部不變。",
+      "test": "acceptance/test_t07.py::test_c4_default_probe_guard"
+    },
+    {
+      "criterion": "4. 禁止無效策略與其他模型來源，fit 在讀取權重與資料前拋 ValueError。禁止非基準設定以 linear_probe 正式名稱執行。",
+      "input": "預置四份 M2 成果，以 TrainConfig(name=\"weighted_probe\", weighted=True) 執行 CPU 合成流程，limit=None、input_size=224。",
+      "expected": "正式 M3 設定成功執行，實際訓練使用 [3,1/3] 重複七次的權重，weighted_probe 目錄保存紀錄、最佳權重及機率，全部 M2 成果內容不變。",
+      "test": "acceptance/test_t07.py::test_c2_weighted_probe_defaults_protect_baseline"
     }
   ],
   "blind": {
@@ -442,28 +398,23 @@
     "source": "ticket",
     "reason": "若混入驗證標籤、選錯模型或覆寫基準，整組實驗比較即失效。"
   },
-  "model_verdict": "fail",
-  "usage": "CLI 用量覆蓋 3/3，已知 Token 344658",
+  "model_verdict": "pass",
+  "usage": "CLI 用量覆蓋 5/5，已知 Token 689423",
   "progress": {
-    "ids": [
-      "T07-ALL-STRATEGY-PREFLIGHT",
-      "T07-BEST-METRICS",
-      "T07-M2-PROTECTION",
-      "T07-M3-ENTRY"
-    ],
-    "new": [
-      "T07-ALL-STRATEGY-PREFLIGHT",
-      "T07-BEST-METRICS",
-      "T07-M2-PROTECTION",
-      "T07-M3-ENTRY"
-    ],
+    "ids": [],
+    "new": [],
     "repeated": [],
-    "resolved": [],
+    "resolved": [
+      "T07-ALL-STRATEGY-PREFLIGHT",
+      "T07-BEST-METRICS",
+      "T07-M2-PROTECTION",
+      "T07-M3-ENTRY"
+    ],
     "reopened": [],
     "first_lines": 427,
-    "lines": 427,
-    "ratio": 1.0,
+    "lines": 516,
+    "ratio": 1.2084309133489461,
     "warnings": [],
-    "repairs": 0
+    "repairs": 1
   }
 }
