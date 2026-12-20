@@ -1,0 +1,28 @@
+{
+  "ticket": "T11",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 獨立驗證批量、預取控制、取樣順序與尾批完整性",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t11.py",
+      "exit_code": 0,
+      "output_summary": "對應 test_c1_loader_configuration、test_c1_evaluate_tail_and_order，共 12 項通過。確認訓練批量不變、預取設定依 worker 數生效、驗證順序與尾批完整、無梯度且 loss 按樣本加權。"
+    },
+    {
+      "criterion": "2. fit 傳遞設定、保留微批次更新規則及紀錄相容性",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t11.py",
+      "exit_code": 0,
+      "output_summary": "對應 test_c2_fit_loader_updates_and_history，共 6 項通過。確認兩組 loader 收到指定選項，訓練批量為 5、5、1，共更新三次。驗證預測與標籤對齊，回傳結果及 history.json 正確記錄指定欄位，預設介面相容。"
+    },
+    {
+      "criterion": "3. 非法參數事前拒絕、正式名稱保護、切分限制及鎖定回歸",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/ --ignore=acceptance/test_t06.py",
+      "exit_code": 0,
+      "output_summary": "T11 的 test_c3_invalid_options_before_io、test_c3_protected_experiment_names、test_c3_only_train_and_val 共 65 項通過。確認非法值及正式名稱別名均於資料讀寫前拒絕，僅允許 train／val。全部已鎖定回歸共 4528 項通過，13 項 CPU pin_memory 警告。"
+    }
+  ],
+  "summary": "T11 驗收通過。獨立執行鎖定測試 83 項全過，鎖定回歸 4528 項全過。實作差異僅涉及 train.py 與票券補充說明，未發現作弊、資料外洩、硬編碼或受保護檔案異動。acceptance_modified 與 watch_changed 均為空。提醒：額外執行完整 acceptance/ 時有 181 項失敗，均來自尚未建立驗收標籤的 T06，已重現 acceptance/test_t06.py:62 呼叫 src/chestxraylab/audit.py:2 拋出 NotImplementedError，不影響本票鎖定回歸判定。未修改專案檔案、啟動正式訓練、下載權重或評估官方 test。"
+}

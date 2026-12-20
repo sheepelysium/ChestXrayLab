@@ -134,8 +134,29 @@ def seed_everything(seed: int) -> None:
     torch.cuda.manual_seed_all(seed)
 
 
-def make_loader(split: str, config: TrainConfig, mean, std) -> DataLoader:
-    """建立某一組的 DataLoader；train 會洗牌並套用增強，其餘維持固定順序。"""
+def _loader_options(val_batch_size: int | None, prefetch_factor: int | None) -> dict[str, int]:
+    """檢查批量與預取設定，只回傳明確指定的選項。"""
+    options = {}
+    for name, value in (("val_batch_size", val_batch_size), ("prefetch_factor", prefetch_factor)):
+        if value is None:
+            continue
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"{name} 必須是正整數")
+        options[name] = value
+    return options
+
+
+def make_loader(
+    split: str,
+    config: TrainConfig,
+    mean,
+    std,
+    *,
+    val_batch_size: int | None = None,
+    prefetch_factor: int | None = None,
+) -> DataLoader:
+    """建立訓練或驗證 loader，僅驗證可另設批量，僅多行程可指定預取量。"""
+    _loader_options(val_batch_size, prefetch_factor)
     if split not in TUNING_SPLITS:
         raise ValueError("訓練流程只允許 train 或 val")
     frame = load_split_frame(split)
@@ -145,15 +166,19 @@ def make_loader(split: str, config: TrainConfig, mean, std) -> DataLoader:
     dataset = ChestXrayDataset(
         frame, build_transform(train=train, mean=mean, std=std, size=config.input_size)
     )
+    prefetch = {}
+    if config.workers > 0 and prefetch_factor is not None:
+        prefetch["prefetch_factor"] = prefetch_factor
     return DataLoader(
         dataset,
-        batch_size=config.batch_size,
+        batch_size=config.batch_size if train or val_batch_size is None else val_batch_size,
         shuffle=train,
         drop_last=False,
         num_workers=config.workers,
         pin_memory=True,
         persistent_workers=config.workers > 0,
         generator=torch.Generator().manual_seed(config.seed),
+        **prefetch,
     )
 
 
@@ -204,7 +229,13 @@ def plot_curves(history: list[dict], out: Path) -> None:
     plt.close(fig)
 
 
-def fit(config: TrainConfig, *, micro_batch_size: int | None = None) -> dict:
+def fit(
+    config: TrainConfig,
+    *,
+    micro_batch_size: int | None = None,
+    val_batch_size: int | None = None,
+    prefetch_factor: int | None = None,
+) -> dict:
     """依指定策略微調分類器，回傳整次訓練的紀錄。
 
     輸出：
@@ -216,11 +247,14 @@ def fit(config: TrainConfig, *, micro_batch_size: int | None = None) -> dict:
     Args:
         config: 訓練設定。
         micro_batch_size: 訓練時每段的影像數上限，預設整批計算。
+        val_batch_size: 驗證批量，預設沿用訓練批量。
+        prefetch_factor: 每個資料載入子行程預取的批次數，預設沿用 PyTorch 設定。
 
     Returns:
         寫進 ``history.json`` 的內容。
     """
     validate_micro_batch_size(micro_batch_size)
+    loader_options = _loader_options(val_batch_size, prefetch_factor)
     validate_strategy(
         config.strategy,
         head_lr=config.lr,
@@ -241,6 +275,8 @@ def fit(config: TrainConfig, *, micro_batch_size: int | None = None) -> dict:
     # Windows 路徑可因大小寫或尾端空格、句點而指向同一目錄。
     name_key = config.name.rstrip(" .").casefold()
     if name_key in ("linear_probe", "weighted_probe"):
+        if loader_options:
+            raise ValueError("指定驗證批量或預取量須使用獨立的實驗名稱")
         if micro_batch_size is not None:
             raise ValueError("分段訓練須使用獨立的實驗名稱")
         if config != TrainConfig(name_key, weighted=name_key == "weighted_probe"):
@@ -267,8 +303,8 @@ def fit(config: TrainConfig, *, micro_batch_size: int | None = None) -> dict:
     run_dir.mkdir(parents=True, exist_ok=True)
 
     mean, std = load_normalization(config.backbone)
-    train_loader = make_loader("train", config, mean, std)
-    val_loader = make_loader("val", config, mean, std)
+    train_loader = make_loader("train", config, mean, std, **loader_options)
+    val_loader = make_loader("val", config, mean, std, **loader_options)
 
     if config.strategy == "linear_probe":
         model = build_linear_probe(config.backbone).to(device)
@@ -377,6 +413,7 @@ def fit(config: TrainConfig, *, micro_batch_size: int | None = None) -> dict:
         "stopped_early": stopper.should_stop,
         "history": history,
         **step_options,
+        **loader_options,
     }
     if config.backbone == RAD_DINO:
         result["warning"] = "預訓練看過全部 NIH 影像（含 val 與 test）"

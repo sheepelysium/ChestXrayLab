@@ -1,0 +1,25 @@
+{
+  "ticket": "T11",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T11",
+  "lock_commit": "13ccff8e62308736885950c09d6522bfd5ec2240",
+  "spec_check": "pass",
+  "expected_tests": 83,
+  "executed": {
+    "tests": 83,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmpjms0f8jr\\junit.xml acceptance/test_t11.py",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 86%]\n...........                                                              [100%]\n============================== warnings summary ===============================\nacceptance/test_t11.py: 13 warnings\n  D:\\Project\\ai-learning\\ChestXrayLab\\.cache\\venv311\\Lib\\site-packages\\torch\\utils\\data\\dataloader.py:759: UserWarning: 'pin_memory' argument is set as true but no accelerator is found, then device pinned memory won't be used.\n    super().__init__(loader)\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n83 passed, 13 warnings in 5.58s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-20T09:26:13+00:00"
+}
