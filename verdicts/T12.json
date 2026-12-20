@@ -1,0 +1,28 @@
+{
+  "ticket": "T12",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 單次影像前向、全批機率、指定鍵、空請求與非有限 logits",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t12.py",
+      "exit_code": 0,
+      "output_summary": "全部 30 項通過，其中 C1 共 10 項。確認單次前向、機率順序與型別、空請求及未指定位置的非有限 logits 處理。"
+    },
+    {
+      "criterion": "2. 原始 logit 梯度、Grad-CAM 計算、float32 聚合與原始網格",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t12.py",
+      "exit_code": 0,
+      "output_summary": "全部 30 項通過，其中 C2 共 4 項。手算熱圖、同圖多類、跨圖、CLS 排除、負值截斷、全零圖、autocast 精度、非恆等層輸出、原始網格與非有限熱圖均符合要求。"
+    },
+    {
+      "criterion": "3. 凍結模型產圖、狀態保護、hook 清理與原始例外傳遞",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t12.py",
+      "exit_code": 0,
+      "output_summary": "全部 30 項通過，其中 C3 共 16 項。涵蓋模型凍結與否、輸入梯度開關、成功及三種失敗路徑，確認參數、既有梯度、模式、原輸入與既有 hook 均保留，原始 RuntimeError 正確傳出。"
+    }
+  ],
+  "summary": "T12 驗收通過。獨立執行鎖定版 CPU 合成測試，30 項全數通過，耗時 1.69 秒。鎖定提交與機械驗收紀錄一致，acceptance_modified 及 watch_changed 均為空。檢查實作差異與計算邏輯，未發現作弊、硬編碼、異常資料存取、受保護流程修改或重大實作缺陷。全程唯讀，未啟動正式訓練、下載權重或執行官方 test。"
+}

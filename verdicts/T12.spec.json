@@ -1,181 +1,188 @@
 {
   "ticket": "T12",
-  "verdict": "fail",
-  "reasons": [
-    "2 個必須先處理的規格問題"
-  ],
+  "verdict": "pass",
+  "reasons": [],
   "tests": [
     "acceptance/test_t12.py"
   ],
-  "fingerprint": "4958ed411b59ae427e2806837624fdfa15ab685bac396bb00a30d870fd822d74",
+  "fingerprint": "846760a2f65091fa9dab105426a3fe1f645bebed7df61efd4e15d4570c8c0de5",
   "verifier": "codex_review",
-  "checked_at": "2026-12-20T19:27:06+00:00",
-  "summary": "建議暫緩鎖定。手算 logits、熱圖、容許誤差與單次前向要求均一致，但兩個合成模型都用 Identity，無法辨別實作是否誤取 norm1 輸入。原意明確要求使用 norm1 輸出，這項差異會直接影響正式定位稽核。",
-  "issues": [
-    {
-      "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T12.md:8,12；acceptance/test_t12.py:35,44,134-142,148,155,161-174",
-      "detail": "test_c2_raw_logit_gradients_and_patch_layout 與 test_c2_float32_aggregation_under_autocast 的 norm1 都是 nn.Identity()。若實作誤用 forward hook 的 args[0] 取得特徵及求梯度，兩者與 output 是同一個 Tensor，所有現有數值斷言仍會通過。正式 norm1 輸入與輸出不同，將造成 Grad-CAM 權重及定位結果錯誤。",
-      "suggestion": "在 acceptance/test_t12.py:134-142 後增加非恆等 norm1 對照案例，例如輸出為輸入加 2，四個單通道 patch 輸入為 [-1,0,1,2]，原始 logit 為四個輸出 patch 的總和。獨立斷言 logit 為 10、熱圖為 [[1,2],[3,4]]，誤取輸入會得到 [[0,0],[1,2]]。",
-      "evidence": "驗收標準 2 明訂「有請求時用同次前向的 layer 輸出」。",
-      "id": "T12-LAYER-OUTPUT"
-    },
-    {
-      "type": "test_vs_criterion",
-      "severity": "blocker",
-      "where": "tickets/T12.md:8,12；acceptance/test_t12.py:20-26,42,85-90,134-142,153,161-174",
-      "detail": "test_c2_raw_logit_gradients_and_patch_layout 與 test_c2_float32_aggregation_under_autocast 都將 2×2 輸入逐像素轉成 2×2 patch。若實作將熱圖插值至輸入 H×W，現有形狀及數值斷言仍會通過。正式 ViT 的 patch 網格小於影像，錯誤上採樣會改變交付格式與定位座標。",
-      "suggestion": "在 acceptance/test_t12.py:134-142 後補一個 4×4 影像產生四個 patch 的案例，手算非均勻 2×2 熱圖並斷言原始形狀與數值。可與非恆等 norm1 案例合併。",
-      "evidence": "驗收標準 2 明訂「值為 CPU numpy float32 的 S×S 原始網格，無正規化或插值」。",
-      "id": "T12-NATIVE-GRID"
-    },
-    {
-      "type": "ambiguous",
-      "severity": "question",
-      "where": "tickets/T12.md:8,12；acceptance/test_t12.py:13,51,134-142",
-      "detail": "盲寫問題中，完全未連接 layer 的類別分數如何處理仍未定義。現有全零圖由負值經 ReLU 得到，未涵蓋梯度不存在。梯度存在且為零可依公式推出全零圖，但計算圖完全斷開時，回傳零圖與報錯代表不同的稽核結果。",
-      "suggestion": "在 tickets/T12.md:8 明訂呼叫端是否保證每個請求的 logit 與 layer 輸出有可微連接。若不保證，在第 12 行指定斷開時回傳全零圖或拋出何種錯誤，並於 acceptance/test_t12.py:142 後加對應案例。",
-      "evidence": "背景僅保證 torch 梯度可用，未明訂請求的 logit 必定依賴 layer 輸出。",
-      "id": "T12-DISCONNECTED-GRAD"
-    }
-  ],
+  "checked_at": "2026-12-20T19:48:36+00:00",
+  "summary": "兩項原阻塞均已解除。新增測試以非恆等 norm1 和 4×4 輸入驗證 2×2 原始熱圖，能抓出誤取 layer 輸入及錯誤插值，符合票券原意。唯讀複審未發現新增阻塞，未修改檔案或執行測試。",
+  "issues": [],
   "downgraded": 0,
   "examples": [
     {
       "criterion": "1. 每次只呼叫一次 model，僅傳影像，回傳 (probs, maps)。probs 為 CPU numpy float32 陣列 sigmoid(logits.float())，保持全批原序。maps 只含指定 tuple 鍵。空 requests 回傳空 dict，此時不需梯度或存取 layer（可為 None）。非有限 logits 拋 ValueError。",
-      "input": "合成模型、兩張 2×2 雙通道影像，requests=[(1,0)]。",
-      "expected": "前向恰好一次，僅傳原影像。probs 為依原序對 [[0.25,-0.5,-28],[8.25,19.5,-12]] 計算 sigmoid 的 numpy float32 陣列，maps 僅含 (1,0)，值為 [[3,0],[1,0]]。",
-      "test": "acceptance/test_t12.py::test_c1_single_image_only_forward_and_batch_order[requests1]"
+      "input": "兩張雙通道 2×2 合成影像，requests=[(1,1),(0,0),(1,0),(0,2),(0,1)]。",
+      "expected": "僅以影像前向一次，probs 為 float32 的 sigmoid([[0.25,-0.5,-28],[8.25,19.5,-12]])，maps 恰含五個指定鍵。",
+      "test": "acceptance/test_t12.py::test_c1_single_image_only_forward_and_batch_order[requests2]"
     },
     {
       "criterion": "1. 每次只呼叫一次 model，僅傳影像，回傳 (probs, maps)。probs 為 CPU numpy float32 陣列 sigmoid(logits.float())，保持全批原序。maps 只含指定 tuple 鍵。空 requests 回傳空 dict，此時不需梯度或存取 layer（可為 None）。非有限 logits 拋 ValueError。",
-      "input": "模型全部凍結，torch.no_grad()，layer=None，requests=[]。",
-      "expected": "前向一次，回傳完整兩列三類機率及空 dict。",
+      "input": "凍結合成模型，torch.no_grad()，layer=None，requests=[]。",
+      "expected": "前向一次，保留全批分類機率，maps={}。",
       "test": "acceptance/test_t12.py::test_c1_empty_requests_without_layer_or_gradients"
     },
     {
       "criterion": "1. 每次只呼叫一次 model，僅傳影像，回傳 (probs, maps)。probs 為 CPU numpy float32 陣列 sigmoid(logits.float())，保持全批原序。maps 只含指定 tuple 鍵。空 requests 回傳空 dict，此時不需梯度或存取 layer（可為 None）。非有限 logits 拋 ValueError。",
-      "input": "logits[1,2] 為 NaN，requests=[(0,0)]。",
-      "expected": "前向一次，即使異常位置未被請求也拋 ValueError。",
-      "test": "acceptance/test_t12.py::test_c1_nonfinite_logits_even_outside_requests[requests1-nan]"
+      "input": "requests=[(0,0)]，未請求的 logits[1,2] 為正無限大。",
+      "expected": "前向一次後拋出 ValueError。",
+      "test": "acceptance/test_t12.py::test_c1_nonfinite_logits_even_outside_requests[requests1-inf]"
     },
     {
       "criterion": "2. 有請求時用同次前向的 layer 輸出，對該列該類原始 logit 求梯度。去掉 CLS，該列每通道梯度在 S² 個 patch 取平均，乘各格特徵後通道加總，再 ReLU。梯度和特徵轉 float32 再聚合。值為 CPU numpy float32 的 S×S 原始網格，無正規化或插值。用非均勻合成特徵與可手算梯度驗證同圖多類、跨圖、負值截斷、CLS 排除與全零圖，atol=1e-6、rtol=1e-5。非有限熱圖拋 ValueError。",
-      "input": "兩張合成影像，CLS=[2,-1]，四個 patch，三類平均梯度分別為 (1,-1)、(-1,2)、(-1,-1)，requests=[(1,1),(0,0),(1,0),(0,2),(0,1)]。",
-      "expected": "共用一次前向。依請求順序對應 [[0,3],[1,6]]、[[0,2],[0,4]]、[[3,0],[1,0]]、[[0,0],[0,0]]、[[3,0],[6,0]]，均為 numpy float32，atol=1e-6、rtol=1e-5。",
+      "input": "4×4 單通道影像的四個 2×2 區塊依序為 0、1、2、3，平均池化後經 norm1(x)=2x+1，requests=[(0,0)]。",
+      "expected": "logit 為 16，機率為 sigmoid(16)，熱圖形狀為 (2,2)，數值為 [[1,3],[5,7]]。誤取輸入及其梯度會得到 [[0,2],[4,6]]，插值至 4×4 也會被形狀斷言抓到。",
+      "test": "acceptance/test_t12.py::test_c2_use_layer_output_and_native_grid"
+    },
+    {
+      "criterion": "2. 有請求時用同次前向的 layer 輸出，對該列該類原始 logit 求梯度。去掉 CLS，該列每通道梯度在 S² 個 patch 取平均，乘各格特徵後通道加總，再 ReLU。梯度和特徵轉 float32 再聚合。值為 CPU numpy float32 的 S×S 原始網格，無正規化或插值。用非均勻合成特徵與可手算梯度驗證同圖多類、跨圖、負值截斷、CLS 排除與全零圖，atol=1e-6、rtol=1e-5。非有限熱圖拋 ValueError。",
+      "input": "兩張合成影像共五個請求，三類平均梯度依序為 (1,-1)、(-1,2)、(-1,-1)，CLS 為 (2,-1)。",
+      "expected": "共用一次前向。依 (0,0)、(0,1)、(0,2)、(1,0)、(1,1) 順序，熱圖為 [[0,2],[0,4]]、[[3,0],[6,0]]、[[0,0],[0,0]]、[[3,0],[1,0]]、[[0,3],[1,6]]。",
       "test": "acceptance/test_t12.py::test_c2_raw_logit_gradients_and_patch_layout"
     },
     {
       "criterion": "2. 有請求時用同次前向的 layer 輸出，對該列該類原始 logit 求梯度。去掉 CLS，該列每通道梯度在 S² 個 patch 取平均，乘各格特徵後通道加總，再 ReLU。梯度和特徵轉 float32 再聚合。值為 CPU numpy float32 的 S×S 原始網格，無正規化或插值。用非均勻合成特徵與可手算梯度驗證同圖多類、跨圖、負值截斷、CLS 排除與全零圖，atol=1e-6、rtol=1e-5。非有限熱圖拋 ValueError。",
-      "input": "CPU bfloat16 autocast，單通道影像 [[1.5,2.5],[0.5,1.0]]，patch 權重 [1,1,1,1.0078125]，requests=[(0,0)]。",
-      "expected": "前向一次，機率為 sigmoid(5.5)，float32 平均梯度為 1.001953125，熱圖為 [[1.5029296875,2.5048828125],[0.5009765625,1.001953125]]。",
+      "input": "CPU bfloat16 autocast，patch 為 [[1.5,2.5],[0.5,1.0]]，梯度為 [1,1,1,1.0078125]。",
+      "expected": "前向 logit 為 5.5，float32 平均梯度為 1.001953125，熱圖為 [[1.5029296875,2.5048828125],[0.5009765625,1.001953125]]。",
       "test": "acceptance/test_t12.py::test_c2_float32_aggregation_under_autocast"
     },
     {
       "criterion": "2. 有請求時用同次前向的 layer 輸出，對該列該類原始 logit 求梯度。去掉 CLS，該列每通道梯度在 S² 個 patch 取平均，乘各格特徵後通道加總，再 ReLU。梯度和特徵轉 float32 再聚合。值為 CPU numpy float32 的 S×S 原始網格，無正規化或插值。用非均勻合成特徵與可手算梯度驗證同圖多類、跨圖、負值截斷、CLS 排除與全零圖，atol=1e-6、rtol=1e-5。非有限熱圖拋 ValueError。",
-      "input": "合成模型 fault='map'，第一列 sqrt(0) 前向有限、導數為正無限大，requests=[(1,1),(0,0)]。",
-      "expected": "前向一次，因熱圖非有限而拋 ValueError。",
+      "input": "requests=[(1,1),(0,0)]，logits 有限，但第一列 sqrt(0) 導數為正無限大。",
+      "expected": "前向一次，非有限熱圖觸發 ValueError。",
       "test": "acceptance/test_t12.py::test_c2_nonfinite_map_with_finite_logits"
     },
     {
       "criterion": "3. 即使模型參數全部凍結而 pixels 不帶梯度亦能產圖（可複製輸入開梯度）。不得變更參數、既有 .grad、模式或原輸入。成功、非有限值及模型 forward 拋 RuntimeError 時均清掉自行掛的 hook，原 forward 錯誤須傳出。",
-      "input": "frozen=True、input_grad=False、fault=None，scale.grad=7.25，norm1 預先掛有觀察用 hook，請求五張熱圖。",
-      "expected": "正確回傳全部機率與五張手算熱圖，原 hook 觀察到一次 (2,5,2) 輸出。參數、梯度、模式、輸入及原有 hook 皆維持原狀。",
+      "input": "模型全部凍結，pixels 不帶梯度，scale.grad=7.25，norm1 已有觀察 hook，請求五張熱圖。",
+      "expected": "正常產出五張已知熱圖，原 hook 收到一次 (2,5,2) 輸出，呼叫後 hook、參數、梯度、模式及原輸入均保持不變。",
       "test": "acceptance/test_t12.py::test_c3_preserve_state_and_remove_only_own_hooks[None-False-True]"
     },
     {
       "criterion": "3. 即使模型參數全部凍結而 pixels 不帶梯度亦能產圖（可複製輸入開梯度）。不得變更參數、既有 .grad、模式或原輸入。成功、非有限值及模型 forward 拋 RuntimeError 時均清掉自行掛的 hook，原 forward 錯誤須傳出。",
-      "input": "frozen=False、input_grad=True、fault='forward'，原輸入梯度全為 -3.5，模型在 norm1 後拋出預建 RuntimeError。",
-      "expected": "傳出同一個 RuntimeError 物件，前向及 norm1 各一次，保留既有梯度、參數、模式、輸入與 hook，清除自行掛上的 hook。",
+      "input": "模型可訓練，pixels 帶梯度且既有 grad 為 -3.5，norm1 執行後 forward 拋出預建 RuntimeError。",
+      "expected": "傳出同一個 RuntimeError 物件，清除自行掛上的 hook，保留原 hook、參數、梯度、模式與原輸入。",
       "test": "acceptance/test_t12.py::test_c3_preserve_state_and_remove_only_own_hooks[forward-True-False]"
+    },
+    {
+      "criterion": "3. 即使模型參數全部凍結而 pixels 不帶梯度亦能產圖（可複製輸入開梯度）。不得變更參數、既有 .grad、模式或原輸入。成功、非有限值及模型 forward 拋 RuntimeError 時均清掉自行掛的 hook，原 forward 錯誤須傳出。",
+      "input": "模型全部凍結，pixels 不帶梯度，既有觀察 hook，有限 logits 產生非有限熱圖。",
+      "expected": "拋出 ValueError，清除自行掛上的 hook，保留原 hook、參數、梯度、模式與原輸入。",
+      "test": "acceptance/test_t12.py::test_c3_preserve_state_and_remove_only_own_hooks[map-False-True]"
     }
   ],
   "blind": {
     "examples": [
       {
-        "situation": "一般情況，單張影像請求一個類別的熱圖",
-        "input": "CPU 合成模型，pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)，model(pixels) 回傳 [[2.0,-1.0]]，norm1 輸出形狀 (1,5,3)，requests=[(0,0)]。",
-        "expected": "模型前向執行恰好 1 次，norm1 呼叫恰好 1 次。分類使用該次前向的 logits [[2.0,-1.0]]，並使用同一次前向產生樣本 0、類別 0 的熱圖。",
-        "basis": "「正式每版只能推論一次，分類與同圖多框必須共用前向」及「layer 是同一次前向中恰呼叫一次的 norm1 模組」。"
+        "situation": "一般情況，單張圖片、單一類別",
+        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)；model 回傳 [[2.0,-1.0]]；layer 輸出形狀 (1,5,3)；requests=[(0,0)]。",
+        "expected": "model(pixels) 只執行 1 次，layer 只執行 1 次。分類使用該次前向的 logits [[2.0,-1.0]]，定位目標為第 0 張圖片的第 0 類，patch 網格為 2×2。",
+        "basis": "「正式每版只能推論一次，分類與同圖多框必須共用前向」及「輸出 B×(1+S²)×D 浮點 Tensor」。"
       },
       {
-        "situation": "同一張影像請求多個類別，涵蓋首末合法類別索引",
-        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)，logits=[[2.0,-1.0,3.0]]，norm1 輸出形狀 (1,5,3)，requests=[(0,0),(0,2)]。",
-        "expected": "模型前向共 1 次，norm1 共呼叫 1 次。分類與樣本 0 的類別 0、類別 2 熱圖共用該次前向，不因第二個請求再次推論。",
-        "basis": "「正式每版只能推論一次，分類與同圖多框必須共用前向」及「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」。"
+        "situation": "同一張圖片請求多個類別",
+        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)；model 回傳 [[2.0,-1.0,3.0]]；layer 輸出形狀 (1,5,3)；requests=[(0,0),(0,2)]。",
+        "expected": "model 與 layer 各執行 1 次。兩個定位目標分別對應 logits 2.0 和 3.0，與分類共用同一次前向。",
+        "basis": "「分類與同圖多框必須共用前向」。"
       },
       {
-        "situation": "批次包含多張影像，涵蓋首末合法樣本索引與中間類別索引",
-        "input": "pixels 形狀 (2,1,4,4)，兩張影像分別全為 1.0、2.0，logits=[[1.0,2.0,3.0],[4.0,5.0,6.0]]，norm1 輸出形狀 (2,5,3)，requests=[(1,1),(0,1)]。",
-        "expected": "整批模型前向共 1 次。兩個熱圖請求分別對應樣本 1 的類別 1（logit 5.0）及樣本 0 的類別 1（logit 2.0），各自使用對應樣本的資訊。",
-        "basis": "「model(pixels) 回傳 B×C logits，各樣本獨立」及「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」。"
+        "situation": "多張圖片請求相同類別",
+        "input": "pixels 為 float32 Tensor，形狀 (2,1,4,4)，第 0 張全 1、第 1 張全 2；model 回傳 [[2.0,-1.0],[5.0,4.0]]；layer 輸出形狀 (2,5,3)；requests=[(0,1),(1,1)]。",
+        "expected": "整批只執行 1 次前向。兩個定位目標分別對應第 0 張的 -1.0 和第 1 張的 4.0，各自對應自己的樣本。",
+        "basis": "「model(pixels) 回傳 B×C logits，各樣本獨立」及「正式每版只能推論一次」。"
       },
       {
-        "situation": "ViT 的 CLS 與 2×2 patch 空間位置對應",
-        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)，norm1 輸出為 [[[99.0],[1.0],[2.0],[3.0],[4.0]]]，S=2、D=1，logits=[[10.0]]，requests=[(0,0)]。",
-        "expected": "token 0 的 99.0 屬於 CLS。四個 patch 的空間對應為左上 1.0、右上 2.0、左下 3.0、右下 4.0。CLS 不占用任何 patch 空間位置。",
-        "basis": "「輸出 B×(1+S²)×D 浮點 Tensor，依序 CLS 和列優先 patch」及「熱圖錯位會使定位稽核失真」。"
-      },
-      {
-        "situation": "單一 patch，S=1",
-        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,2,2)，norm1 輸出為 [[[9.0],[4.0]]]，S=1、D=1，logits=[[4.0]]，requests=[(0,0)]。",
-        "expected": "模型前向共 1 次。token 0 為 CLS，token 1 為唯一的 patch，其空間位置為第 0 列、第 0 欄。",
-        "basis": "「輸出 B×(1+S²)×D 浮點 Tensor，依序 CLS 和列優先 patch」。"
-      },
-      {
-        "situation": "外側未啟用 autocast",
-        "input": "CPU 合成模型已設 eval()，梯度可用，外側 autocast 關閉，pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)，logits=[[1.0,2.0]]，norm1 輸出形狀 (1,5,2)，requests=[(0,1)]。",
-        "expected": "模型前向共 1 次，分類與樣本 0、類別 1 的熱圖共用該次前向。",
-        "basis": "「外層已設 model.eval()」及「呼叫端保證上述條件與 torch 梯度可用，可在外側 autocast」。"
-      },
-      {
-        "situation": "外側啟用 autocast",
-        "input": "CPU 合成模型已設 eval()，梯度可用，外側啟用 torch.autocast('cpu', dtype=torch.bfloat16)，pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)，logits=[[1.0,2.0]]，norm1 輸出形狀 (1,5,2)，requests=[(0,1)]。",
-        "expected": "可在此外側 autocast 環境進行分類及樣本 0、類別 1 的熱圖計算，模型前向仍共 1 次。",
-        "basis": "「呼叫端保證上述條件與 torch 梯度可用，可在外側 autocast」及「正式每版只能推論一次」。"
-      },
-      {
-        "situation": "批內列索引低於下界或超過上界",
-        "input": "B=2、C=3，分別傳入 requests=[(-1,0)] 及 requests=[(2,0)]。",
-        "expected": "兩者均不符合以 0 為起點的合法批內列索引範圍 0 至 1。文字未規定函式收到此類輸入時的處置方式。",
-        "basis": "「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」及「呼叫端保證上述條件」。"
-      },
-      {
-        "situation": "類別索引低於下界或超過上界",
-        "input": "B=2、C=3，分別傳入 requests=[(0,-1)] 及 requests=[(0,3)]。",
-        "expected": "兩者均不符合以 0 為起點的合法類別索引範圍 0 至 2。文字未規定函式收到此類輸入時的處置方式。",
+        "situation": "批內列索引與類別索引的合法上下界及中間值",
+        "input": "pixels 為全 1 的 float32 Tensor，形狀 (3,1,4,4)；model 回傳 [[1.0,2.0,3.0],[4.0,5.0,6.0],[7.0,8.0,9.0]]；layer 輸出形狀 (3,5,2)；requests=[(0,0),(1,1),(2,2)]。",
+        "expected": "三個請求均合法，定位目標分別對應 logits 1.0、5.0、9.0，整批共用 1 次前向。",
         "basis": "「model(pixels) 回傳 B×C logits」及「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」。"
       },
       {
-        "situation": "重複請求相同樣本與類別",
-        "input": "B=2、C=3，requests=[(0,1),(0,1)]。",
-        "expected": "此列表違反請求不得重複的前置條件，無法從文字推出函式會拒絕、去重或進行其他處理。",
+        "situation": "最小正方形 patch 網格",
+        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,2,2)；model 回傳 [[3.0]]；layer 輸出 [[[100.0],[7.0]]]，形狀 (1,2,1)；requests=[(0,0)]。",
+        "expected": "S=1，唯一的 patch 位於網格 (0,0)，其特徵值為 7.0；100.0 是 CLS，不是空間 patch。",
+        "basis": "「輸出 B×(1+S²)×D 浮點 Tensor，依序 CLS 和列優先 patch」。"
+      },
+      {
+        "situation": "2×2 patch 的空間方向與換列界線",
+        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)；model 回傳 [[3.0]]；layer 輸出 [[[99.0],[1.0],[2.0],[3.0],[4.0]]]；requests=[(0,0)]。",
+        "expected": "CLS 為 99.0，patch 特徵的空間排列為 [[1.0,2.0],[3.0,4.0]]。第 2 個 patch 在右上，第 3 個 patch 在左下。",
+        "basis": "「依序 CLS 和列優先 patch」及「熱圖錯位會使定位稽核失真」。"
+      },
+      {
+        "situation": "3×3 patch 的多列排列",
+        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,6,6)；model 回傳 [[1.0]]；layer 輸出 [[[90.0],[1.0],[2.0],[3.0],[4.0],[5.0],[6.0],[7.0],[8.0],[9.0]]]；requests=[(0,0)]。",
+        "expected": "S=3，patch 特徵的空間排列為 [[1.0,2.0,3.0],[4.0,5.0,6.0],[7.0,8.0,9.0]]，中心位置為 5.0，右下角為 9.0。",
+        "basis": "「輸出 B×(1+S²)×D 浮點 Tensor，依序 CLS 和列優先 patch」。"
+      },
+      {
+        "situation": "沒有定位請求",
+        "input": "pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)；model 回傳 [[2.0,-1.0]]；layer 輸出形狀 (1,5,3)；requests=[]。",
+        "expected": "沒有需要定位的圖片與類別組合。分類使用同一次前向產生的 [[2.0,-1.0]]，推論次數為 1。",
+        "basis": "「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」未要求非空，且「正式每版只能推論一次」。"
+      },
+      {
+        "situation": "外側開啟 CPU autocast",
+        "input": "外側使用 torch.autocast('cpu',dtype=torch.bfloat16)，model 已設為 eval；pixels 為全 1 的 float32 Tensor，形狀 (1,1,4,4)；model 回傳 [[2.0,1.0]]；layer 輸出形狀 (1,5,2)；requests=[(0,0),(0,1)]。",
+        "expected": "此模式屬於允許的使用情境。分類與兩個定位目標共用 1 次前向，分別對應 logits 2.0 和 1.0。",
+        "basis": "「外層已設 model.eval()」及「呼叫端保證上述條件與 torch 梯度可用，可在外側 autocast」。"
+      },
+      {
+        "situation": "批內列索引超出上界",
+        "input": "B=2、C=3，model 回傳 [[1.0,2.0,3.0],[4.0,5.0,6.0]]；requests=[(2,0)]。",
+        "expected": "批內列索引 2 超出兩筆樣本的非負索引範圍，違反呼叫端保證。文字未指定函式的錯誤處理結果。",
         "basis": "「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」及「呼叫端保證上述條件」。"
       },
       {
-        "situation": "patch 數量無法組成正方形",
-        "input": "pixels 形狀 (1,1,4,4)，norm1 輸出形狀 (1,7,3)，requests=[(0,0)]。",
-        "expected": "扣除 CLS 後剩下 6 個 patch，不存在整數 S 使 S²=6，違反 layer 輸出前置條件。文字未規定錯誤處置方式。",
-        "basis": "「輸出 B×(1+S²)×D 浮點 Tensor」及「呼叫端保證上述條件」。"
+        "situation": "類別索引超出上界",
+        "input": "B=2、C=3，model 回傳 [[1.0,2.0,3.0],[4.0,5.0,6.0]]；requests=[(0,3)]。",
+        "expected": "類別索引 3 超出三個類別的非負索引範圍，違反呼叫端保證。文字未指定函式的錯誤處理結果。",
+        "basis": "「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」及「呼叫端保證上述條件」。"
       },
       {
-        "situation": "指定的 norm1 模組呼叫次數位於要求界線兩側",
-        "input": "兩個 CPU 合成模型的 pixels 形狀均為 (1,1,4,4)，requests=[(0,0)]，第一個模型在一次前向中呼叫指定 layer 0 次，第二個呼叫 2 次。",
-        "expected": "兩個模型均違反指定 layer 必須恰呼叫 1 次的前置條件，文字未規定函式如何處置。",
-        "basis": "「layer 是同一次前向中恰呼叫一次的 norm1 模組」及「呼叫端保證上述條件」。"
+        "situation": "重複的定位請求",
+        "input": "B=1、C=2，model 回傳 [[2.0,1.0]]；requests=[(0,1),(0,1)]。",
+        "expected": "相同的 (0,1) 出現兩次，違反 requests 不重複的前提。文字未指定是否拒絕或去重。",
+        "basis": "「requests 是不重複的合法 (批內列索引, 類別索引) Python int tuple 列表」。"
+      },
+      {
+        "situation": "patch 數量低於 2×2 網格一個",
+        "input": "pixels 形狀 (1,1,4,4)；layer 輸出形狀 (1,4,3)；requests=[(0,0)]。",
+        "expected": "扣除 CLS 後剩下 3 個 patch，無法構成整數邊長的正方形網格，違反 layer 輸出前提。文字未指定錯誤處理結果。",
+        "basis": "「輸出 B×(1+S²)×D 浮點 Tensor」。"
+      },
+      {
+        "situation": "patch 數量高於 2×2 網格一個",
+        "input": "pixels 形狀 (1,1,4,4)；layer 輸出形狀 (1,6,3)；requests=[(0,0)]。",
+        "expected": "扣除 CLS 後剩下 5 個 patch，無法構成整數邊長的正方形網格，違反 layer 輸出前提。文字未指定錯誤處理結果。",
+        "basis": "「輸出 B×(1+S²)×D 浮點 Tensor」。"
+      },
+      {
+        "situation": "指定 layer 在前向中未被呼叫",
+        "input": "model(pixels) 回傳 [[1.0,2.0]]，指定的 norm1 在該次前向中呼叫 0 次；requests=[(0,0)]。",
+        "expected": "呼叫次數 0 不符合恰好 1 次的前提，沒有該層的本次前向輸出可供定位。文字未指定錯誤處理結果。",
+        "basis": "「layer 是同一次前向中恰呼叫一次的 norm1 模組」。"
+      },
+      {
+        "situation": "指定 layer 在前向中被呼叫兩次",
+        "input": "model(pixels) 回傳 [[1.0,2.0]]，指定的 norm1 在該次前向中呼叫 2 次，兩次輸出形狀均為 (1,5,3)；requests=[(0,0)]。",
+        "expected": "呼叫次數 2 不符合恰好 1 次的前提。文字未指定應採用哪一次輸出或如何處理錯誤。",
+        "basis": "「layer 是同一次前向中恰呼叫一次的 norm1 模組」。"
       }
     ],
     "open_questions": [
-      "predict_with_maps 的回傳結構為何？分類結果應回傳原始 logits、機率，還是其他形式？熱圖如何與 requests 對應？",
-      "requests=[] 時，是否仍須執行一次前向並回傳分類結果？熱圖部分應回傳什麼？",
-      "Grad-CAM 的梯度目標應使用原始類別 logit 還是轉換後的分數？通道權重如何聚合？CLS 是否參與權重計算？",
-      "熱圖是否須套用 ReLU 或其他負值處理？原始熱度分別為 -1、0、1 時，應如何轉換？",
-      "熱圖是否需要正規化？若需要，正規化範圍及作用單位為何？全零或所有位置相同的熱圖應得到什麼結果？",
-      "熱圖應維持 S×S 的 patch 解析度，還是上採樣至輸入影像 H×W？若需上採樣，應採用哪種插值與座標對齊方式？",
-      "外側啟用 autocast 時，分類結果與熱圖應保留什麼數值精度？Grad-CAM 計算是否需要轉為 float32？",
-      "當指定類別分數與 patch 無關、梯度為零或不存在時，應回傳何種熱圖或錯誤？",
-      "函式是否必須保留模型參數及輸入原有的梯度，並避免留下額外的梯度或 hook？"
+      "predict_with_maps 的回傳結構是什麼？分類結果應回傳原始 logits、機率，還是其他形式？熱圖如何與 requests 中的項目對應？",
+      "Grad-CAM 應以原始類別 logit、轉換後的機率，還是其他分數作為求梯度的目標？",
+      "Grad-CAM 的通道權重如何計算？梯度平均是否排除 CLS？加權後是否套用 ReLU？",
+      "熱圖應保留 S×S 網格，還是放大至輸入圖片的 H×W？若需放大，應採用何種插值與座標對齊方式？",
+      "熱圖是否需要正規化？若需要，正規化範圍、計算順序，以及全零、全負或所有值相同時的結果為何？",
+      "外側開啟 autocast 時，梯度計算、熱圖運算與最終回傳值是否有指定的數值精度或容許誤差？",
+      "requests=[] 時，無定位結果應以什麼形式回傳？",
+      "B=2、C=3 時，requests=[(-1,0)] 或 [(0,-1)] 是否允許使用 Python 負索引指向最後一筆樣本或最後一個類別？",
+      "layer 輸出形狀為 (1,1,3) 時，只有 CLS、沒有 patch 的 S=0 情況是否允許？若允許，定位結果應為何？",
+      "對於呼叫端保證之外的輸入，例如索引越界、重複請求、非正方形 patch 數量或 layer 呼叫次數異常，是否要求函式主動拒絕，或完全由呼叫端負責？"
     ]
   },
   "risk": {
@@ -183,24 +190,21 @@
     "source": "ticket",
     "reason": "正式每版只能推論一次，分類與同圖多框必須共用前向，熱圖錯位會使定位稽核失真。"
   },
-  "model_verdict": "fail",
-  "usage": "CLI 用量覆蓋 3/3，已知 Token 254258",
+  "model_verdict": "pass",
+  "usage": "CLI 用量覆蓋 6/6，已知 Token 582755",
   "progress": {
-    "ids": [
-      "T12-LAYER-OUTPUT",
-      "T12-NATIVE-GRID"
-    ],
-    "new": [
-      "T12-LAYER-OUTPUT",
-      "T12-NATIVE-GRID"
-    ],
+    "ids": [],
+    "new": [],
     "repeated": [],
-    "resolved": [],
+    "resolved": [
+      "T12-LAYER-OUTPUT",
+      "T12-NATIVE-GRID"
+    ],
     "reopened": [],
     "first_lines": 256,
-    "lines": 256,
-    "ratio": 1.0,
+    "lines": 279,
+    "ratio": 1.08984375,
     "warnings": [],
-    "repairs": 0
+    "repairs": 1
   }
 }
