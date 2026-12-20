@@ -1,0 +1,42 @@
+{
+  "ticket": "T02",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 工廠簽章、逐類權重、裝置與輸入完整性",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t02.py",
+      "exit_code": 0,
+      "output_summary": "646 項全數通過。test_c1 系列驗證簽章、[3, 1/3] 權重、同裝置浮點向量、整數與浮點標籤、輸入不變及極端比例未裁切。"
+    },
+    {
+      "criterion": "2. 平均 BCE、反向傳播與梯度",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t02.py",
+      "exit_code": 0,
+      "output_summary": "test_c2 系列通過。兩模式零 logits 的平均 loss 均為 ln(2)，首列梯度分別為 [-3/16, 1/16] 與 [-1/16, 1/16]。非零 logits、十四類梯度及無權重模式的 pos_weight 亦符合要求。"
+    },
+    {
+      "criterion": "3. 非法標籤與常數欄處理",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t02.py",
+      "exit_code": 0,
+      "output_summary": "test_c3 系列通過。兩模式均拒絕空矩陣、維度錯誤、非二元及非有限值，包含三維混合標籤。全陰或全陽欄僅在加權模式拋出 ValueError。"
+    },
+    {
+      "criterion": "4. 僅依傳入標籤計算，禁止外部存取及訓練",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t02.py",
+      "exit_code": 0,
+      "output_summary": "test_c4 系列通過。獨立合成標籤、交錯模式、輸入變更後重新計算及底層存取攔截均符合要求。實作未發現讀檔、下載、載入模型或訓練行為。"
+    },
+    {
+      "criterion": "5. 純 PyTorch 張量實作與全模組靜態查核",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t02.py",
+      "exit_code": 0,
+      "output_summary": "test_c5 系列通過。靜態反例涵蓋違規相依、別名、動態呼叫及 PyTorchFileReader，合法張量算術與 BCE 建構正例均通過。獨立審查 losses.py 確認符合允許清單。"
+    }
+  ],
+  "summary": "T02 驗收通過。獨立執行鎖定合成測試，646 項全部通過，耗時 9.13 秒。鎖定提交與機械驗收紀錄一致，acceptance_modified 與 watch_changed 均為空。git diff HEAD 僅涉及 src/chestxraylab/losses.py 與 tickets/T02.md，未發現作弊、硬編碼、資料外洩或重大邏輯缺陷。未修改檔案、啟動正式訓練、下載權重或執行官方 test。"
+}
