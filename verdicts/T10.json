@@ -1,0 +1,28 @@
+{
+  "ticket": "T10",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 批量順序、相同初始狀態及原模型與影像保護",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t10.py",
+      "exit_code": 0,
+      "output_summary": "31 passed in 1.90s。test_c1_independent_batches_and_preserved_inputs 確認兩份獨立副本分別執行 16 次與 1 次前向，順序正確，原模型模式、參數、梯度、buffers 與影像均未改變。"
+    },
+    {
+      "criterion": "2. 逐層回傳更新增量及統計差距",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t10.py",
+      "exit_code": 0,
+      "output_summary": "31 passed in 1.90s。test_c2_named_layers_update_deltas_and_channel_gaps 以獨立參考模型核對兩層非零初始統計，更新增量為 16 與 1，均值及變異數差距符合指定容差與型別。"
+    },
+    {
+      "criterion": "3. 無效輸入與無可比較層須於前向前拒絕，禁止資料讀取、下載及最佳化器",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t10.py",
+      "exit_code": 0,
+      "output_summary": "31 passed in 1.90s。三組 test_c3 測試共 29 個案例均在前向前拋出 ValueError。另由 test_c1 與實作審查確認未建立最佳化器，無資料讀取或下載。"
+    }
+  ],
+  "summary": "驗收通過。鎖定提交與機械驗收紀錄一致，獨立執行 31 項合成測試全數通過。實作使用 deepcopy、train() 與 no_grad() 執行真實前向，統計計算正確。未發現硬編碼、測試環境偵測、作弊或受保護檔案異動。acceptance_modified 與 watch_changed 均為空。未執行正式訓練、下載權重或官方 test。"
+}

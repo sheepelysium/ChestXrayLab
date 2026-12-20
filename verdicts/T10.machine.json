@@ -1,0 +1,25 @@
+{
+  "ticket": "T10",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T10",
+  "lock_commit": "517f42ede08ba576c16bf335dcab7e7e02cfdd61",
+  "spec_check": "pass",
+  "expected_tests": 31,
+  "executed": {
+    "tests": 31,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmpq5dmiami\\junit.xml acceptance/test_t10.py",
+  "exit_code": 0,
+  "output_tail": "...............................                                          [100%]\n31 passed in 1.66s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-20T05:24:09+00:00"
+}
