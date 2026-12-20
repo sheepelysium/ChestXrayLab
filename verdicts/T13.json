@@ -1,0 +1,28 @@
+{
+  "ticket": "T13",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 固定閾值、影像與病人統計、混淆矩陣及 JSON 相容性",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t13.py",
+      "exit_code": 0,
+      "output_summary": "全票 14 項通過。第 1 條 3 項測試確認固定閾值、等號與端點判定、逐欄統計及配對時僅統計 scores。第 3 條另涵蓋零分母。"
+    },
+    {
+      "criterion": "2. T05 病人 bootstrap 與逐輪配對差",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t13.py",
+      "exit_code": 0,
+      "output_summary": "第 2 條 7 項測試通過。涵蓋多圖病人、同分、非零配對差、1／37／113 輪及預設 2000 輪，符合絕對誤差 1e-10。"
+    },
+    {
+      "criterion": "3. 單一標籤欄及完整 macro 失效處理",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t13.py",
+      "exit_code": 0,
+      "output_summary": "第 3 條 4 項測試通過。部分及全欄失效均涵蓋單版與配對，保留固定閾值統計、有效欄區間及原始輪數，無效欄與完整 macro 正確標記。"
+    }
+  ],
+  "summary": "驗收通過。鎖定版本與機械驗收紀錄一致，獨立執行 14 項合成測試全數通過，耗時 5.80 秒。已核對實作差異及 T05 重抽邏輯，未發現作弊、資料外洩、重選閾值或受保護檔案異動。acceptance_modified 與 watch_changed 均為空。未修改檔案、啟動訓練、下載權重或執行官方 test。"
+}
