@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 480" width="1200" height="480" role="img" aria-labelledby="title desc">
+<title id="title">官方測試集的分類表現與氣胸召回率差距</title>
+<desc id="desc">B 組整體 macro AUROC 最高，有管減無管的召回率差距也最大。橫線為病人重抽 95% 區間。RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）。</desc>
+<rect width="1200" height="480" fill="#f5f8f7"/>
+<g font-family="Segoe UI, Microsoft JhengHei, Noto Sans CJK TC, sans-serif" fill="#102d40">
+<text x="36" y="54" font-size="29" fill="#102d40" font-weight="700" text-anchor="start">官方測試集</text>
+<text x="332" y="54" font-size="27" fill="#006e69" font-weight="700" text-anchor="start">14 類平均 AUROC</text>
+<text x="790" y="54" font-size="27" fill="#a0481e" font-weight="700" text-anchor="start">氣胸召回率差距</text>
+<text x="36" y="89" font-size="21" fill="#102d40" font-weight="400" text-anchor="start">25,596 張影像</text>
+<text x="332" y="89" font-size="21" fill="#102d40" font-weight="400" text-anchor="start">14 類等權平均</text>
+<text x="790" y="89" font-size="21" fill="#102d40" font-weight="400" text-anchor="start">有胸管減無胸管，單位為百分點</text>
+<path d="M332 122 L332 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="332" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">0.80</text>
+<path d="M409 122 L409 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="409" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">0.81</text>
+<path d="M486 122 L486 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="486" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">0.82</text>
+<path d="M563 122 L563 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="563" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">0.83</text>
+<path d="M640 122 L640 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="640" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">0.84</text>
+<path d="M790 122 L790 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="790" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">0</text>
+<path d="M889 122 L889 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="889" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">10</text>
+<path d="M988 122 L988 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="988" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">20</text>
+<path d="M1087 122 L1087 342" stroke="#cfdbdc" stroke-width="1"/>
+<text x="1087" y="375" font-size="19" fill="#415f6e" font-weight="400" text-anchor="middle">30</text>
+<text x="36" y="163" font-size="24" fill="#102d40" font-weight="700" text-anchor="start">A</text>
+<text x="77" y="163" font-size="23" fill="#102d40" font-weight="600" text-anchor="start">DINOv2</text>
+<text x="220" y="163" font-size="20" fill="#415f6e" font-weight="400" text-anchor="start">224 px</text>
+<path d="M340.4 155 L430.4 155" stroke="#006e69" stroke-width="5"/>
+<path d="M340.4 146 L340.4 164" stroke="#006e69" stroke-width="3"/>
+<path d="M430.4 146 L430.4 164" stroke="#006e69" stroke-width="3"/>
+<circle cx="388.8" cy="155" r="9" fill="#006e69"/>
+<text x="664" y="163" font-size="21" fill="#006e69" font-weight="700" text-anchor="start">0.80738</text>
+<path d="M911.1 155 L1022.3 155" stroke="#a0481e" stroke-width="5"/>
+<path d="M911.1 146 L911.1 164" stroke="#a0481e" stroke-width="3"/>
+<path d="M1022.3 146 L1022.3 164" stroke="#a0481e" stroke-width="3"/>
+<circle cx="963.9" cy="155" r="9" fill="#a0481e"/>
+<text x="1102" y="163" font-size="21" fill="#a0481e" font-weight="700" text-anchor="start">17.57</text>
+<text x="36" y="241" font-size="24" fill="#102d40" font-weight="700" text-anchor="start">C</text>
+<text x="77" y="241" font-size="23" fill="#102d40" font-weight="600" text-anchor="start">RAD-DINO</text>
+<text x="220" y="241" font-size="20" fill="#415f6e" font-weight="400" text-anchor="start">224 px</text>
+<path d="M478.9 233 L568.6 233" stroke="#006e69" stroke-width="5"/>
+<path d="M478.9 224 L478.9 242" stroke="#006e69" stroke-width="3"/>
+<path d="M568.6 224 L568.6 242" stroke="#006e69" stroke-width="3"/>
+<circle cx="527.4" cy="233" r="9" fill="#006e69"/>
+<text x="664" y="241" font-size="21" fill="#006e69" font-weight="700" text-anchor="start">0.82538</text>
+<path d="M942 233 L1073.4 233" stroke="#a0481e" stroke-width="5"/>
+<path d="M942 224 L942 242" stroke="#a0481e" stroke-width="3"/>
+<path d="M1073.4 224 L1073.4 242" stroke="#a0481e" stroke-width="3"/>
+<circle cx="1002.4" cy="233" r="9" fill="#a0481e"/>
+<text x="1102" y="241" font-size="21" fill="#a0481e" font-weight="700" text-anchor="start">21.45</text>
+<text x="36" y="319" font-size="24" fill="#102d40" font-weight="700" text-anchor="start">B</text>
+<text x="77" y="319" font-size="23" fill="#102d40" font-weight="600" text-anchor="start">RAD-DINO</text>
+<text x="220" y="319" font-size="20" fill="#415f6e" font-weight="400" text-anchor="start">518 px</text>
+<path d="M539.7 311 L634.9 311" stroke="#006e69" stroke-width="5"/>
+<path d="M539.7 302 L539.7 320" stroke="#006e69" stroke-width="3"/>
+<path d="M634.9 302 L634.9 320" stroke="#006e69" stroke-width="3"/>
+<circle cx="591.7" cy="311" r="9" fill="#006e69"/>
+<text x="664" y="319" font-size="21" fill="#006e69" font-weight="700" text-anchor="start">0.83373</text>
+<path d="M973.5 311 L1072.1 311" stroke="#a0481e" stroke-width="5"/>
+<path d="M973.5 302 L973.5 320" stroke="#a0481e" stroke-width="3"/>
+<path d="M1072.1 302 L1072.1 320" stroke="#a0481e" stroke-width="3"/>
+<circle cx="1020.5" cy="311" r="9" fill="#a0481e"/>
+<text x="1102" y="319" font-size="21" fill="#a0481e" font-weight="700" text-anchor="start">23.28</text>
+<path d="M36 397 L1160 397" stroke="#cfdbdc" stroke-width="1"/>
+<text x="36" y="431" font-size="19" fill="#102d40" font-weight="400" text-anchor="start">圓點為估計值，橫線為 2,000 次病人重抽的 95% 區間。</text>
+<text x="36" y="462" font-size="19" fill="#102d40" font-weight="400" text-anchor="start">RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）。DINOv2 的 NIH 重疊未知。</text>
+</g>
+</svg>
