@@ -1,0 +1,25 @@
+{
+  "ticket": "T16",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T16",
+  "lock_commit": "149ad61499c691e5f1a64145dce125407c0b05d4",
+  "spec_check": "pass",
+  "expected_tests": 62,
+  "executed": {
+    "tests": 62,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmp5yw5kdnp\\junit.xml acceptance/test_t16.py",
+  "exit_code": 0,
+  "output_tail": "..............................................................           [100%]\n62 passed in 0.16s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-21T10:21:19+00:00"
+}

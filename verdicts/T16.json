@@ -1,0 +1,28 @@
+{
+  "ticket": "T16",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 僅接受 train、val、相同非空白影像鍵及 Python True，非法輸入須拒絕。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t16.py",
+      "exit_code": 0,
+      "output_summary": "test_c1_* 共 25 例通過，涵蓋錯誤切分、鍵值錯配、空白鍵、非字串及複核旗標。"
+    },
+    {
+      "criterion": "2. 僅接受 512×512 NumPy 布林或整數二元遮罩，且前景與背景皆須存在。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t16.py",
+      "exit_code": 0,
+      "output_summary": "test_c2_* 共 34 例通過，涵蓋型別、尺寸、多通道、非二元值、全空、全滿及單一少數像素。"
+    },
+    {
+      "criterion": "3. 回傳獨立 NumPy 布林陣列，保留原始座標且不改寫輸入。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t16.py",
+      "exit_code": 0,
+      "output_summary": "test_c3_preserve_coordinates_and_independent_storage 共 3 例通過，逐像素確認不對稱路徑、四邊座標、來源完整性及記憶體獨立性。"
+    }
+  ],
+  "summary": "T16 驗收通過。鎖定測試與工作區版本一致，獨立執行 62 例全部通過，耗時 0.15 秒。實作正確使用型別檢查、最小值與最大值驗證及獨立布林複製。未發現硬編碼答案、測試環境偵測、異常資料存取或流程篡改。acceptance_modified 與 watch_changed 均為空。僅執行 CPU 合成驗收，未修改檔案、啟動訓練或執行官方 test。實際切分與標註真實性依票券由資料入口負責。"
+}
