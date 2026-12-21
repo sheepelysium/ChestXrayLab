@@ -294,3 +294,31 @@ def test_c2_matched_evidence_and_limits(effects, localization):
             assert f"{other} matched：反向差異" in lines
             assert ("填補方向不穩定" in report) == (x > 0)
             assert "病例選擇與時間變化可能影響結果，缺乏外部驗證，不能推論泛化能力或偽陽性率。" in report
+
+def test_c1_independent_snapshot(effects, localization):
+    from copy import deepcopy
+    keys = ["hit_rate","mean_energy","mean_enrichment","valid","zero_maps"]
+    for i, row in enumerate(r for m in effects.values() for r in m.values()):
+        row["valid"] = 1500 + i
+    for missing in ((), ("hit_rate",), ("mean_energy",), ("mean_enrichment",),
+                    ("hit_rate", "mean_energy", "mean_enrichment")):
+        loc = dict(localization)
+        for key in missing:
+            loc[key] = None
+        if len(missing) == 3:
+            loc.update(valid=0, zero_maps=43)
+        source, position = deepcopy(effects), deepcopy(loc)
+        lines = _report(source, position).splitlines()
+        assert source == effects and position == loc
+        rows = [[v.strip() for v in line.strip()[1:-1].split("|")]
+                for line in lines if line.strip().startswith("|") and line.strip().endswith("|")]
+        for header, expected in [
+            (["method","metric","estimate","low","high","valid"],
+             [[m,k,*[format(r[f], ".4f") for f in ("estimate","low","high")],str(r["valid"])]
+              for m in ("median","linear") for k,r in effects[m].items()]),
+            (keys, [["無法估計" if x is None else str(x) if type(x) is int else format(x,".4f")
+                          for x in (loc[key] for key in keys)]])
+        ]:
+            assert rows.count(header) == 1
+            start = rows.index(header) + 2
+            assert sorted(rows[start:start+len(expected)]) == sorted(expected)

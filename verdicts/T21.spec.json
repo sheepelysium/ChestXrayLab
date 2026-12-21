@@ -2,157 +2,91 @@
   "ticket": "T21",
   "verdict": "fail",
   "reasons": [
-    "4 個必須先處理的規格問題",
+    "2 個必須先處理的規格問題",
     "核心問題須使用者裁決"
   ],
   "tests": [
     "acceptance/test_t21.py"
   ],
-  "fingerprint": "fe8bc6d74a4939ede1c010c06b0c676ad2167e7a1436d33907be4ec9179d4e7d",
+  "fingerprint": "28c3b031245aa0efc8bbd8351e82006dc4b8bd79eef3d42a02876be7fb70db34",
   "verifier": "codex_review",
-  "checked_at": "2026-12-21T10:56:31+00:00",
-  "summary": "目前不建議鎖定。最嚴重的是測試可能讓效果數值與方法、指標錯配的報告通過，且驗收標準漏掉 M7 計畫明訂的證據判讀與限制。原意應以可追溯、避免誤導的研究彙總為準。",
+  "checked_at": "2026-12-21T11:00:47+00:00",
+  "summary": "原本五項阻塞中，證據判讀與限制揭露已補強，但模型 B 的來源責任仍未定案，兩項欄位對應測試也尚未建立獨立預期值。建議明訂由呼叫端保證模型來源，並在呼叫 render 前保存預期資料，再鎖定驗收。",
   "issues": [
     {
       "type": "test_vs_criterion",
       "severity": "blocker",
-      "where": "tickets/T21.md:13；acceptance/test_t21.py:94-121；acceptance/test_t21.py::test_c1_all_effects_and_precision、acceptance/test_t21.py::test_c1_effect_row_responds_to_input[matched-median]",
-      "detail": "測試分別在全文搜尋標籤及數值，沒有確認方法、指標與統計欄位的對應關係。若交換 median 與 linear 的 matched 整列，或交換 low 與 high，所有數字仍存在，逐項換值測試也會通過。預設資料的兩個 matched 甚至正負相反，會直接顛倒研究結果。",
-      "suggestion": "修改 acceptance/test_t21.py:94-121，依 Markdown 的方法區段、指標列與欄名取得對應數值，逐項和呼叫前保存的已知合成值比對。換值案例須確認變動發生在指定方法及指標。",
-      "evidence": "tickets/T19.md:13-14 明訂兩個方法、四項指標及各自的四個統計欄位。",
+      "where": "tickets/T21.md:13；acceptance/test_t21.py:258-280；acceptance/test_t21.py::test_c1_bound_columns",
+      "detail": "新增測試已能檢查效果列與統計欄位的對應，但在呼叫 render 後才讀取 effects 建立預期值。若格式化過程原地交換兩種方法的 matched 統計，再依交換後的資料輸出，預期值也會跟著交換。舊測試只搜尋全文數字，仍抓不到正負方向顛倒。",
+      "suggestion": "在 acceptance/test_t21.py:268 呼叫 _report 前，以原始合成資料建立獨立的八列預期值，各輪傳入獨立副本，再於第 280 行比對輸出。",
+      "evidence": "第 268 行先呼叫 _report，第 273-274 行才從 effects 讀取預期統計值。median 與 linear 的 matched 分別為 0.0345 與 -0.1357。",
       "id": "T21-EFFECT-MAPPING"
     },
     {
       "type": "test_vs_criterion",
       "severity": "blocker",
-      "where": "tickets/T21.md:8,13；acceptance/test_t21.py:124-156；acceptance/test_t21.py::test_c1_localization_fields、acceptance/test_t21.py::test_c1_unestimable_localization[missing0]",
-      "detail": "定位測試只確認全文存在各標籤與數字，缺值則只計算「無法估計」出現次數。若將命中率與平均能量的值互換，連單欄缺值都會顯示在錯誤欄位，現有案例仍能全部通過。",
-      "suggestion": "修改 acceptance/test_t21.py:124-156，逐欄確認標籤所屬的值或「無法估計」，並使用呼叫前保存的預期資料。有效數與零熱圖數也應各自對應。",
-      "evidence": "定位 fixture 的 hit_rate=0.4321、mean_energy=0.0765，兩者可直接區分。",
+      "where": "tickets/T21.md:13；acceptance/test_t21.py:258-280；acceptance/test_t21.py::test_c1_bound_columns",
+      "detail": "定位欄位的預期標頭與數值均在 render 回傳後從 loc 建立。若格式化時原地互換 hit_rate 與 mean_energy 的值，數字及「無法估計」會落到錯欄，新增測試也會同步接受錯誤結果。舊測試只核對全文數字及缺值次數。",
+      "suggestion": "在 acceptance/test_t21.py:268 前保存定位預期列，第 275 行改用標準 1 指定的固定五欄順序，從呼叫前的副本取得各欄預期值，涵蓋單欄缺值及 valid=0。",
+      "evidence": "第 268 行先呼叫 _report，第 275-276 行才執行 list(loc) 與 loc.values()。原始 hit_rate=0.4321、mean_energy=0.0765。",
       "id": "T21-LOCALIZATION-MAPPING"
-    },
-    {
-      "type": "doc_conflict",
-      "severity": "blocker",
-      "where": "tickets/T21.md:10,14；reports/M7_plan.md:11,21；acceptance/test_t21.py:175-204；acceptance/test_t21.py::test_c2_direction_and_disclosures、acceptance/test_t21.py::test_c2_crossing_zero_and_negative",
-      "detail": "M7 計畫明訂跨零代表證據不足，填補方式改變方向時須報告不穩定。標準 2 只要求正常出報告，測試也未檢查這兩項判讀。預設 matched 已是 median 正、linear 負，完全省略不穩定警告仍可通過，甚至可能將跨零結果誤述為支持額外依賴。",
-      "suggestion": "在 tickets/T21.md:14 補上 M7 計畫的主要效果判讀規則；於 acceptance/test_t21.py:175-204 加入方向相反、跨零及主要區間下界大於零的對照，分別確認不穩定、證據不足及支持額外依賴的適當敘述。",
-      "evidence": "reports/M7_plan.md:21「主要區間下界高於零支持對胸管所在區域有額外依賴。跨零則證據不足。若填補方式改變方向，報告不穩定。」",
-      "id": "T21-EVIDENCE-INTERPRETATION"
-    },
-    {
-      "type": "doc_conflict",
-      "severity": "blocker",
-      "where": "tickets/T21.md:10,14；reports/M7_plan.md:10-11,21；acceptance/test_t21.py:175-204；acceptance/test_t21.py::test_c2_direction_and_disclosures",
-      "detail": "M7 計畫另列病例選擇、時間變化及外部驗證不足的限制，且明確禁止泛化或偽陽性結論。標準及測試只涵蓋部分限制與因果措辭。報告即使宣稱結果可泛化或胸管提高偽陽性率，仍可能通過，超出本研究的證據範圍。",
-      "suggestion": "在 tickets/T21.md:14 補列病例選擇、時間變化及未取得外部驗證前不得作泛化或偽陽性結論；於 acceptance/test_t21.py:175-204 確認報告揭露這些限制，並保留實作後的語意審查。",
-      "evidence": "reports/M7_plan.md:11「未取得前不作泛化或偽陽性結論。」第 21 行另列病例選擇及時間變化。",
-      "id": "T21-EVIDENCE-LIMITS"
     },
     {
       "type": "ambiguous",
       "severity": "core_question",
       "where": "tickets/T21.md:8,13；tickets/T19.md:13-14；acceptance/test_t21.py:17-38,79-91",
-      "detail": "盲寫要求模型 A 不得被當作 B。T19 完整輸出沒有模型識別欄位，render 也沒有模型參數，因此同一組數字若來自 A 或 B，現有介面無法區分。由呼叫端保證來源或由 render 驗證來源，會改變交付責任及錯標模型的風險。",
-      "suggestion": "在 tickets/T21.md:8 明定是否由呼叫端保證只傳 B。若由呼叫端保證，明寫 render 僅負責標示 B；若要求 render 拒絕 A、C，須先定義可驗證的模型識別輸入及錯誤行為，再於 acceptance/test_t21.py:79 附近加入反例。",
-      "evidence": "T19 僅回傳 median、linear 及其統計值。T21 的 render 簽章未提供模型識別。",
+      "detail": "本次差異未處理模型來源責任。T19 的完整輸出沒有模型識別，render 無法分辨同一組數字來自 A 或 B。由呼叫端保證來源時可沿用現有介面；若要求 render 拒絕非 B 或混合來源，就必須增加可驗證的識別資訊，否則可能將其他模型結果標為 RAD-DINO 518。",
+      "suggestion": "在 tickets/T21.md:8 明定由呼叫端保證 effects 與 localization 均來自主模型 B，render 負責標示 B。若決定由 render 驗證，則先定義來源欄位及拒絕行為，再於 acceptance/test_t21.py:79 附近增加非 B 與混合來源反例。",
+      "evidence": "git diff 顯示票券僅修改第 13-14 行，背景與介面均未變更。T19 僅定義 median、linear 及其統計欄位。",
       "id": "T21-MODEL-PROVENANCE"
     },
     {
       "type": "test_vs_criterion",
       "severity": "warning",
-      "where": "tickets/T21.md:8；acceptance/test_t21.py:52-58,208-256",
-      "detail": "所有呼叫都以關鍵字傳入 split、patients、images，沒有驗證盲寫例子中的位置參數限制。若正式介面移除星號，現有測試仍會通過。",
-      "suggestion": "在 acceptance/test_t21.py:208 前以完整合法合成輸入將後三個參數改為位置傳入，確認拋出 TypeError，避免使用空 effects 混入其他錯誤。",
-      "evidence": "render(effects, localization, *, split, patients, images)",
-      "id": "T21-KEYWORD-ONLY"
-    },
-    {
-      "type": "test_vs_criterion",
-      "severity": "warning",
-      "where": "tickets/T21.md:8,13；tickets/T20.md:15；acceptance/test_t21.py:140-156；acceptance/test_t21.py::test_c1_unestimable_localization[missing3]",
-      "detail": "三欄同時缺值時仍沿用 valid=37、zero_maps=6，未涵蓋盲寫的全零熱圖情境。若 render 遇 valid=0 就拒絕格式化，現有缺值測試無法發現。",
-      "suggestion": "在 acceptance/test_t21.py:140-156 增加三欄皆 None、valid=0、zero_maps=10、patients=8、images=10 的案例，確認保留兩個計數並逐欄顯示「無法估計」。",
-      "evidence": "T20 第 15 行規定全零圖的三項定位結果為 None。",
-      "id": "T21-ZERO-MAPS"
-    },
-    {
-      "type": "ambiguous",
-      "severity": "question",
-      "where": "tickets/T21.md:8,13；acceptance/test_t21.py:159-172",
-      "detail": "盲寫提出 effects 不完整或 localization 缺少必要欄位時的處理方式。現行規格只定義完整輸入及可忽略的額外欄位，未決定缺欄時是否允許產生部分報告。",
-      "suggestion": "在 tickets/T21.md:8 明定缺少必要欄位屬呼叫端契約外輸入，或要求拒絕產生報告並指定例外。若選擇拒絕，於 acceptance/test_t21.py:172 後加入空 effects 和缺少 zero_maps 的案例。",
-      "evidence": "",
-      "id": "T21-INCOMPLETE-INPUT"
+      "where": "tickets/T21.md:13；tickets/T19.md:14；acceptance/test_t21.py:259-260；acceptance/test_t21.py::test_c1_bound_columns",
+      "detail": "新增案例將八列 valid 分別設為 1500 至 1507，但 T19 規定所有項目共同重抽，valid 均等於同一個 draws。這份資料可區分欄位，卻無法由一次合法的 T19 呼叫產生，可能排斥會核對共同抽樣次數的實作。",
+      "suggestion": "在 acceptance/test_t21.py:259-260 改以兩組合法輸入分別使用共同 valid=1500 和 valid=1507，逐列核對結果。若確實要接受各列不同的 valid，先在 tickets/T21.md:8 明訂此擴充。",
+      "evidence": "tickets/T19.md:14 明訂共同重抽 draws 輪，valid 等於 draws。",
+      "id": "T21-VALID-FIXTURE"
     }
   ],
   "downgraded": 0,
   "examples": [
     {
-      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。",
-      "input": "完整合成 effects 與 localization，split=train，patients=13，images=41。",
-      "expected": "回傳非空繁體中文 Markdown，列明 RAD-DINO 518、train、13 位病人及 41 張影像。",
-      "test": "acceptance/test_t21.py::test_c1_markdown_identity_and_counts[train-13-41]"
+      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。固定兩張 Markdown 表，以 | 開頭結尾，欄名與資料鍵不加裝飾，效果表欄序 method、metric、estimate、low、high、valid，每組合一列。定位表欄序 hit_rate、mean_energy、mean_enrichment、valid、zero_maps，一列。計數為十進位整數，實數固定四位小數。valid=0 時仍列出定位表。",
+      "input": "val，17 位病人、43 張影像。median matched 為 (0.0345,-0.0456,0.1456,1501)，linear matched 為 (-0.1357,-0.2468,-0.0246,1505)，定位為 (0.4321,0.0765,2.3456,37,6)。",
+      "expected": "繁體中文 Markdown 標明 RAD-DINO 518、val、17 位病人及 43 張影像。效果表八列依方法與指標呈現對應統計值，定位表一列依指定欄序顯示 0.4321、0.0765、2.3456、37、6。",
+      "test": "acceptance/test_t21.py::test_c1_bound_columns"
     },
     {
-      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。",
-      "input": "median.matched=(0.0345,-0.0456,0.1456,1739)，linear.matched=(-0.1357,-0.2468,-0.0246,1739)，其餘六項使用 fixture。",
-      "expected": "列出兩種方法共八項效果及各自的估計值、上下界、有效次數，實數至少四位小數。",
-      "test": "acceptance/test_t21.py::test_c1_all_effects_and_precision"
+      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。固定兩張 Markdown 表，以 | 開頭結尾，欄名與資料鍵不加裝飾，效果表欄序 method、metric、estimate、low、high、valid，每組合一列。定位表欄序 hit_rate、mean_energy、mean_enrichment、valid、zero_maps，一列。計數為十進位整數，實數固定四位小數。valid=0 時仍列出定位表。",
+      "input": "定位前三欄均為 None，valid=0，zero_maps=43。",
+      "expected": "仍列出定位表，資料列依序為無法估計、無法估計、無法估計、0、43。",
+      "test": "acceptance/test_t21.py::test_c1_bound_columns"
     },
     {
-      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。",
-      "input": "將 median.matched 改為 (0.5043,0.4032,0.6054,1739)。",
-      "expected": "報告出現三個新實數，原本該項的三個實數消失，1739 至少出現八次。",
-      "test": "acceptance/test_t21.py::test_c1_effect_row_responds_to_input[matched-median]"
+      "criterion": "2. 清楚說明正差代表匹配對照分數高於遮管分數。列明探索性、病灶共定位與修補痕跡限制、非醫療用途及「預訓練看過全部 NIH 影像（含 val 與 test）」。區間跨零或結果為負仍正常出報告，不作因果判斷。另逐行列出「median matched：判讀」與「linear matched：判讀」，將判讀依序替換為下界大於零時的「支持額外依賴」、上界小於零時的「反向差異」、其餘含零時的「證據不足」。兩個 matched 的 estimate 嚴格異號才另列「填補方向不穩定」。須寫明「病例選擇與時間變化可能影響結果，缺乏外部驗證，不能推論泛化能力或偽陽性率。」不得另加相反主張。",
+      "input": "median matched=(0.12,0.01,0.3)，linear matched=(-0.2,-0.3,-0.1)。",
+      "expected": "分別列出「median matched：支持額外依賴」「linear matched：反向差異」，另列「填補方向不穩定」，並完整揭露病例選擇、時間變化與外部驗證限制。",
+      "test": "acceptance/test_t21.py::test_c2_matched_evidence_and_limits"
     },
     {
-      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。",
-      "input": "localization 的五欄依序為 0.4321、0.0765、2.3456、37、6。",
-      "expected": "列出命中率、平均能量、平均富集度、有效數及零熱圖數與對應數值。",
-      "test": "acceptance/test_t21.py::test_c1_localization_fields"
-    },
-    {
-      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。",
-      "input": "hit_rate=None，其餘定位欄位為 0.0765、2.3456、37、6。另有單獨缺少另外兩項及三項同時缺值的案例。",
-      "expected": "每個缺值顯示「無法估計」，不顯示 None，保留其他數值。",
-      "test": "acceptance/test_t21.py::test_c1_unestimable_localization[missing0]"
-    },
-    {
-      "criterion": "1. 回傳繁體中文 Markdown 字串，列明 RAD-DINO 518、split、病人數、影像數。兩種方法各列四項 estimate、low、high、valid 及全部定位欄位，實數至少四位小數，None 顯示無法估計。不得傾印輸入或額外欄位。",
-      "input": "在 effects 的方法、指標、統計欄位及 localization 加入額外欄位與 private 標記。",
-      "expected": "不輸出額外鍵值或原始字典，仍保留 -0.1357、2.3456。",
-      "test": "acceptance/test_t21.py::test_c1_no_extra_fields_or_input_dump"
-    },
-    {
-      "criterion": "2. 清楚說明正差代表匹配對照分數高於遮管分數。列明探索性、病灶共定位與修補痕跡限制、非醫療用途及「預訓練看過全部 NIH 影像（含 val 與 test）」。區間跨零或結果為負仍正常出報告，不作因果判斷。",
-      "input": "預設完整合成輸入，split=val，patients=17，images=43。",
-      "expected": "說明正差方向、探索性、病灶共定位、修補痕跡、非醫療用途，並逐字列出預訓練重疊聲明。",
-      "test": "acceptance/test_t21.py::test_c2_direction_and_disclosures"
-    },
-    {
-      "criterion": "2. 清楚說明正差代表匹配對照分數高於遮管分數。列明探索性、病灶共定位與修補痕跡限制、非醫療用途及「預訓練看過全部 NIH 影像（含 val 與 test）」。區間跨零或結果為負仍正常出報告，不作因果判斷。",
-      "input": "兩種方法的 matched 均為 estimate=0.0213、low=-0.1042、high=0.1678。",
-      "expected": "正常出報告，三個實數各至少出現兩次，保留探索性聲明，不宣稱證明因果。",
-      "test": "acceptance/test_t21.py::test_c2_crossing_zero_and_negative[0.0213--0.1042-0.1678]"
-    },
-    {
-      "criterion": "2. 清楚說明正差代表匹配對照分數高於遮管分數。列明探索性、病灶共定位與修補痕跡限制、非醫療用途及「預訓練看過全部 NIH 影像（含 val 與 test）」。區間跨零或結果為負仍正常出報告，不作因果判斷。",
-      "input": "兩種方法的 matched 均為 estimate=-0.1782、low=-0.2931、high=-0.0614。",
-      "expected": "正常保留負估計與負區間，不宣稱證明因果。",
-      "test": "acceptance/test_t21.py::test_c2_crossing_zero_and_negative[-0.1782--0.2931--0.0614]"
+      "criterion": "2. 清楚說明正差代表匹配對照分數高於遮管分數。列明探索性、病灶共定位與修補痕跡限制、非醫療用途及「預訓練看過全部 NIH 影像（含 val 與 test）」。區間跨零或結果為負仍正常出報告，不作因果判斷。另逐行列出「median matched：判讀」與「linear matched：判讀」，將判讀依序替換為下界大於零時的「支持額外依賴」、上界小於零時的「反向差異」、其餘含零時的「證據不足」。兩個 matched 的 estimate 嚴格異號才另列「填補方向不穩定」。須寫明「病例選擇與時間變化可能影響結果，缺乏外部驗證，不能推論泛化能力或偽陽性率。」不得另加相反主張。",
+      "input": "median matched=(0,-0.1,0.1)，linear matched=(-0.2,-0.3,-0.1)。",
+      "expected": "median 判為證據不足，linear 判為反向差異。零與負數沒有嚴格異號，不列填補方向不穩定。",
+      "test": "acceptance/test_t21.py::test_c2_matched_evidence_and_limits"
     },
     {
       "criterion": "3. 只接受 train 或 val，病人與影像數須為 Python 正整數且病人數不超過影像數，否則 ValueError。只做記憶體格式化，不存取模型或檔案。",
-      "input": "split=test，patients=17，images=43。",
+      "input": "split=train，patients=1，images=1，定位 valid=1、zero_maps=0、hit_rate=1.0。",
+      "expected": "正常產生 train 報告，命中率顯示 1.0000。",
+      "test": "acceptance/test_t21.py::test_c3_minimum_equal_counts[train]"
+    },
+    {
+      "criterion": "3. 只接受 train 或 val，病人與影像數須為 Python 正整數且病人數不超過影像數，否則 ValueError。只做記憶體格式化，不存取模型或檔案。",
+      "input": "split=test，patients=17，images=43，使用完整合成彙總。",
       "expected": "拋出 ValueError。",
       "test": "acceptance/test_t21.py::test_c3_invalid_split[test]"
-    },
-    {
-      "criterion": "3. 只接受 train 或 val，病人與影像數須為 Python 正整數且病人數不超過影像數，否則 ValueError。只做記憶體格式化，不存取模型或檔案。",
-      "input": "split=train，patients=0，images=1。",
-      "expected": "拋出 ValueError。",
-      "test": "acceptance/test_t21.py::test_c3_positive_python_integers[0-patients]"
     },
     {
       "criterion": "3. 只接受 train 或 val，病人與影像數須為 Python 正整數且病人數不超過影像數，否則 ValueError。只做記憶體格式化，不存取模型或檔案。",
@@ -162,14 +96,8 @@
     },
     {
       "criterion": "3. 只接受 train 或 val，病人與影像數須為 Python 正整數且病人數不超過影像數，否則 ValueError。只做記憶體格式化，不存取模型或檔案。",
-      "input": "split=val，patients=1，images=1，hit_rate=1.0，valid=1，zero_maps=0。",
-      "expected": "接受最小相等計數，回傳包含 val 與 1.0000 的報告。",
-      "test": "acceptance/test_t21.py::test_c3_minimum_equal_counts[val]"
-    },
-    {
-      "criterion": "3. 只接受 train 或 val，病人與影像數須為 Python 正整數且病人數不超過影像數，否則 ValueError。只做記憶體格式化，不存取模型或檔案。",
-      "input": "封鎖測試列舉的檔案操作、模型建構、呼叫與載入介面，再以預設合成資料呼叫 render。",
-      "expected": "所有封鎖介面呼叫次數為零，仍回傳包含 RAD-DINO 與 2.3456 的字串。",
+      "input": "以完整合成彙總呼叫 render，監控檔案讀寫、模型建構及載入。",
+      "expected": "正常回傳包含 RAD-DINO 與 2.3456 的報告，受監控的存取操作均未呼叫。",
       "test": "acceptance/test_t21.py::test_c3_memory_only"
     }
   ],
@@ -177,77 +105,82 @@
     "examples": [
       {
         "situation": "一般情況，主模型 B 的定位指標皆有數值",
-        "input": "effects=主模型 B 的 T19 完整合成輸出；localization={'hit_rate': 0.8, 'mean_energy': 0.4, 'mean_enrichment': 1.6, 'valid': 10, 'zero_maps': 0}；split='val'；patients=8；images=10",
-        "expected": "彙總範圍僅包含主模型 B，定位資料使用呼叫端提供的彙總值。報告的具體內容及格式未定義。",
-        "basis": "「只處理主模型 B 的彙總。」「localization 為呼叫端已彙總的 hit_rate、mean_energy、mean_enrichment、valid、zero_maps 字典」"
+        "input": "effects=T19 主模型 B 的完整合成輸出，localization={\"hit_rate\":0.8,\"mean_energy\":0.35,\"mean_enrichment\":1.5,\"valid\":10,\"zero_maps\":0}，split=\"val\"，patients=8，images=10",
+        "expected": "產生主模型 B 的干預研究彙總，定位資料為 hit_rate=0.8、mean_energy=0.35、mean_enrichment=1.5、valid=10、zero_maps=0。",
+        "basis": "「只處理主模型 B 的彙總」及「localization 為呼叫端已彙總的 hit_rate、mean_energy、mean_enrichment、valid、zero_maps 字典」。"
       },
       {
-        "situation": "只有 hit_rate 缺值",
-        "input": "effects=主模型 B 的 T19 完整合成輸出；localization={'hit_rate': None, 'mean_energy': 0.4, 'mean_enrichment': 1.6, 'valid': 10, 'zero_maps': 0}；split='val'；patients=8；images=10",
-        "expected": "允許 hit_rate 為 None，不應僅因此拒絕輸入。",
-        "basis": "「前三欄可為 None。」"
+        "situation": "僅 hit_rate 為 None",
+        "input": "effects=T19 主模型 B 的完整合成輸出，localization={\"hit_rate\":null,\"mean_energy\":0.35,\"mean_enrichment\":1.5,\"valid\":10,\"zero_maps\":0}，split=\"val\"，patients=8，images=10",
+        "expected": "允許 hit_rate 為 None，不因該欄為 None 而拒絕彙總。",
+        "basis": "「前三欄可為 None」。"
       },
       {
-        "situation": "只有 mean_energy 缺值",
-        "input": "effects=主模型 B 的 T19 完整合成輸出；localization={'hit_rate': 0.8, 'mean_energy': None, 'mean_enrichment': 1.6, 'valid': 10, 'zero_maps': 0}；split='val'；patients=8；images=10",
-        "expected": "允許 mean_energy 為 None，不應僅因此拒絕輸入。",
-        "basis": "「前三欄可為 None。」"
+        "situation": "僅 mean_energy 為 None",
+        "input": "effects=T19 主模型 B 的完整合成輸出，localization={\"hit_rate\":0.8,\"mean_energy\":null,\"mean_enrichment\":1.5,\"valid\":10,\"zero_maps\":0}，split=\"val\"，patients=8，images=10",
+        "expected": "允許 mean_energy 為 None，不因該欄為 None 而拒絕彙總。",
+        "basis": "「前三欄可為 None」。"
       },
       {
-        "situation": "只有 mean_enrichment 缺值",
-        "input": "effects=主模型 B 的 T19 完整合成輸出；localization={'hit_rate': 0.8, 'mean_energy': 0.4, 'mean_enrichment': None, 'valid': 10, 'zero_maps': 0}；split='val'；patients=8；images=10",
-        "expected": "允許 mean_enrichment 為 None，不應僅因此拒絕輸入。",
-        "basis": "「前三欄可為 None。」"
+        "situation": "僅 mean_enrichment 為 None",
+        "input": "effects=T19 主模型 B 的完整合成輸出，localization={\"hit_rate\":0.8,\"mean_energy\":0.35,\"mean_enrichment\":null,\"valid\":10,\"zero_maps\":0}，split=\"val\"，patients=8，images=10",
+        "expected": "允許 mean_enrichment 為 None，不因該欄為 None 而拒絕彙總。",
+        "basis": "「前三欄可為 None」。"
       },
       {
-        "situation": "三項定位指標同時缺值",
-        "input": "effects=主模型 B 的 T19 完整合成輸出；localization={'hit_rate': None, 'mean_energy': None, 'mean_enrichment': None, 'valid': 0, 'zero_maps': 10}；split='val'；patients=8；images=10",
-        "expected": "前三欄同時為 None 符合描述允許的缺值形式。valid=0 時的報告行為尚未定義。",
-        "basis": "「前三欄可為 None。」"
+        "situation": "前三個定位指標全部為 None",
+        "input": "effects=T19 主模型 B 的完整合成輸出，localization={\"hit_rate\":null,\"mean_energy\":null,\"mean_enrichment\":null,\"valid\":0,\"zero_maps\":10}，split=\"val\"，patients=8，images=10",
+        "expected": "允許三個定位指標同時為 None，不因這三欄為 None 而拒絕彙總。",
+        "basis": "「前三欄可為 None」。"
       },
       {
-        "situation": "輸入非主模型 B 的研究結果",
-        "input": "effects=模型 A 的 T19 完整合成輸出；localization={'hit_rate': 0.8, 'mean_energy': 0.4, 'mean_enrichment': 1.6, 'valid': 10, 'zero_maps': 0}；split='val'；patients=8；images=10",
-        "expected": "模型 A 的結果不得作為主模型 B 的彙總結果。拒絕或忽略的方式未定義。",
-        "basis": "「只處理主模型 B 的彙總。」"
+        "situation": "輸入非主模型 B 的資料",
+        "input": "effects=T19 模型 A 的完整合成輸出，localization={\"hit_rate\":0.8,\"mean_energy\":0.35,\"mean_enrichment\":1.5,\"valid\":10,\"zero_maps\":0}，split=\"val\"，patients=8，images=10",
+        "expected": "不得將模型 A 的資料當成主模型 B 的研究結果進行彙總。具體錯誤處理方式未指定。",
+        "basis": "「只處理主模型 B 的彙總」。"
       },
       {
-        "situation": "effects 缺少完整研究結果",
-        "input": "effects={}；localization={'hit_rate': 0.8, 'mean_energy': 0.4, 'mean_enrichment': 1.6, 'valid': 10, 'zero_maps': 0}；split='val'；patients=8；images=10",
-        "expected": "空字典未提供要求的 T19 完整輸出，具體錯誤處理方式未定義。",
-        "basis": "「effects 為 T19 完整輸出」"
+        "situation": "effects 為空字典",
+        "input": "effects={}，localization={\"hit_rate\":0.8,\"mean_energy\":0.35,\"mean_enrichment\":1.5,\"valid\":10,\"zero_maps\":0}，split=\"val\"，patients=8，images=10",
+        "expected": "輸入不符合 T19 完整輸出的要求，具體處理方式未指定。",
+        "basis": "「effects 為 T19 完整輸出」。"
       },
       {
-        "situation": "localization 遺漏 zero_maps 欄位",
-        "input": "effects=主模型 B 的 T19 完整合成輸出；localization={'hit_rate': 0.8, 'mean_energy': 0.4, 'mean_enrichment': 1.6, 'valid': 10}；split='val'；patients=8；images=10",
-        "expected": "輸入缺少指定的 zero_maps 欄位，不符合描述的五欄字典結構。具體錯誤處理方式未定義。",
-        "basis": "「localization 為呼叫端已彙總的 hit_rate、mean_energy、mean_enrichment、valid、zero_maps 字典」"
+        "situation": "localization 缺少 zero_maps 欄位",
+        "input": "effects=T19 主模型 B 的完整合成輸出，localization={\"hit_rate\":0.8,\"mean_energy\":0.35,\"mean_enrichment\":1.5,\"valid\":10}，split=\"val\"，patients=8，images=10",
+        "expected": "輸入不符合已描述的五欄定位彙總字典，具體處理方式未指定。",
+        "basis": "「localization 為呼叫端已彙總的 hit_rate、mean_energy、mean_enrichment、valid、zero_maps 字典」。"
       },
       {
-        "situation": "將限定關鍵字的參數改以位置傳入",
-        "input": "render({}, {'hit_rate': 0.8, 'mean_energy': 0.4, 'mean_enrichment': 1.6, 'valid': 10, 'zero_maps': 0}, 'val', 8, 10)",
-        "expected": "呼叫失敗並產生 TypeError，因為 split、patients、images 必須以關鍵字傳入。",
-        "basis": "「render(effects, localization, *, split, patients, images)」"
+        "situation": "將 split、patients、images 當成位置參數傳入",
+        "input": "render({}, {\"hit_rate\":0.8,\"mean_energy\":0.35,\"mean_enrichment\":1.5,\"valid\":10,\"zero_maps\":0}, \"val\", 8, 10)",
+        "expected": "呼叫失敗，Python 拋出 TypeError，因為最後三個參數必須使用關鍵字傳入。",
+        "basis": "「render(effects, localization, *, split, patients, images)」中的星號限定後續參數只能使用關鍵字傳入。"
       },
       {
-        "situation": "CPU 合成資料工程驗收",
-        "input": "device='cpu'；資料來源為合成資料；patients=8；images=10；正式資料讀取次數=0；訓練次數=0；官方 test 執行次數=0",
-        "expected": "驗收僅使用 CPU 合成資料，正式資料讀取、訓練及官方 test 執行次數均維持 0，既有驗收不變。",
-        "basis": "「工程驗收只用 CPU 合成資料，不讀正式資料、不訓練、不執行官方 test、不更動既有驗收。」"
+        "situation": "工程驗收使用 CPU 合成資料",
+        "input": "執行裝置=\"CPU\"，資料來源=\"合成資料\"，patients=8，images=10，正式資料讀取次數=0，訓練次數=0，官方 test 執行次數=0，既有驗收修改次數=0",
+        "expected": "符合本次工程驗收的執行範圍。",
+        "basis": "「工程驗收只用 CPU 合成資料，不讀正式資料、不訓練、不執行官方 test、不更動既有驗收」。"
+      },
+      {
+        "situation": "工程驗收使用正式資料",
+        "input": "執行裝置=\"CPU\"，資料來源=\"正式資料\"，正式資料讀取次數=1，訓練次數=0，官方 test 執行次數=0，既有驗收修改次數=0",
+        "expected": "不符合本次工程驗收範圍，不得讀取正式資料。",
+        "basis": "「工程驗收只用 CPU 合成資料，不讀正式資料」。"
       }
     ],
     "open_questions": [
-      "T19 完整輸出的具體欄位、巢狀結構和模型識別方式為何？缺少這些資訊時無法提供具體的完整 effects 輸入值。",
-      "render 應回傳何種格式？報告必須包含哪些章節、研究結果、統計值及樣本資訊？",
-      "報告必須揭露哪些證據限制？是否有禁止使用的因果推論或研究結論？",
-      "非主模型 B 的資料應拒絕、忽略，還是從混合模型輸出中僅擷取 B？",
-      "split 允許哪些值？禁止執行官方 test 是否也代表不得彙總已存在的 test 結果？",
-      "三項定位指標為 None 時應如何呈現？是否需要說明缺值原因或省略相關結論？",
-      "hit_rate、mean_energy、mean_enrichment 是否有合法範圍、判讀門檻及界線包含規則？超出範圍時如何處理？",
-      "patients、images、valid、zero_maps 為零或負數時如何處理？是否要求 patients 不大於 images，以及 valid 與 zero_maps 符合特定數量關係？",
-      "valid=0、zero_maps=0、部分或全部為零熱圖時，是否需要不同的警告或證據限制？",
-      "effects 不完整或 localization 缺少必要欄位時，應拒絕產生報告還是允許部分彙總？",
-      "數值應使用何種精度、百分比格式及四捨五入規則？"
+      "T19 完整輸出的實際欄位、結構與數值範例為何？目前無法據此寫出具體的合法 effects 字典及對應彙總結果。",
+      "報告必須呈現哪些干預效果、定位指標、樣本資訊與研究結論？回傳內容的格式為何？",
+      "為避免誤導讀者，報告必須明示哪些證據限制？哪些研究結論不得宣稱？",
+      "如何識別主模型 B？遇到非 B 模型或混合多模型的 effects 時，應拒絕整份輸入還是只保留 B？",
+      "split 允許哪些值？傳入 split=\"test\" 是否允許僅產生合成資料報告？",
+      "patients、images、valid、zero_maps 是否允許為 0？出現負數、patients 大於 images 或定位計數與 images 不一致時應如何處理？",
+      "hit_rate、mean_energy、mean_enrichment 的合法數值範圍與界線是否包含端點？超出範圍時如何處理？",
+      "前三個定位指標為 None 時，報告應如何呈現？valid=0 或全部為 zero_maps 時是否有額外的呈現或結論限制？",
+      "effects 不完整或 localization 缺少必要欄位時，應拒絕產生報告、標示資料缺失，還是採取其他處理方式？",
+      "干預效果或定位指標是否有影響研究結論的判定門檻？若有，門檻值與等於門檻時的判定為何？"
     ]
   },
   "risk": {
@@ -256,26 +189,25 @@
     "reason": "省略證據限制可能誤導讀者。"
   },
   "model_verdict": "fail",
-  "usage": "CLI 用量覆蓋 3/3，已知 Token 285528",
+  "usage": "CLI 用量覆蓋 5/5，已知 Token 503652",
   "progress": {
     "ids": [
       "T21-EFFECT-MAPPING",
-      "T21-EVIDENCE-INTERPRETATION",
-      "T21-EVIDENCE-LIMITS",
       "T21-LOCALIZATION-MAPPING"
     ],
-    "new": [
+    "new": [],
+    "repeated": [
       "T21-EFFECT-MAPPING",
-      "T21-EVIDENCE-INTERPRETATION",
-      "T21-EVIDENCE-LIMITS",
       "T21-LOCALIZATION-MAPPING"
     ],
-    "repeated": [],
-    "resolved": [],
+    "resolved": [
+      "T21-EVIDENCE-INTERPRETATION",
+      "T21-EVIDENCE-LIMITS"
+    ],
     "reopened": [],
     "first_lines": 256,
-    "lines": 256,
-    "ratio": 1.0,
+    "lines": 296,
+    "ratio": 1.15625,
     "warnings": [],
     "repairs": 0
   }
