@@ -1,0 +1,28 @@
+{
+  "ticket": "T17",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 遮罩合法性、完整平移、交疊限制、唯一性及錯誤處理",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t17.py",
+      "exit_code": 0,
+      "output_summary": "test_c1_* 共 92 項通過。涵蓋非法遮罩、影像型別與形狀、數量、變形、裁切、繞回、胸管交疊、重複對照及允許部分重疊。"
+    },
+    {
+      "criterion": "2. 回傳結構、原圖副本、外圈中位數、逐行線性插值及輸出順序",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t17.py",
+      "exit_code": 0,
+      "output_summary": "test_c2_* 共 4 項通過。獨立預期值驗證兩組七張影像、八鄰域聯集、多段插值、單側邊界及整行缺值回退。"
+    },
+    {
+      "criterion": "3. 原始值計算、五成雙捨入、uint8、遮罩外像素及輸入不變",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t17.py",
+      "exit_code": 0,
+      "output_summary": "test_c3_* 共 2 項通過。確認非均勻影像的原值插值、半整數取偶、輸出型別及所有輸入與遮罩外像素保持不變。"
+    }
+  ],
+  "summary": "T17 驗收通過。獨立執行鎖定合成測試，98 項全數通過，耗時 0.15 秒。程式邏輯符合三項驗收標準，未發現硬編碼、測試環境偵測、替代必要操作或異常資料存取。acceptance_modified 與 watch_changed 均為空，鎖定驗收內容無差異。本次僅執行 T17 合成驗收，未執行完整專案回歸、正式訓練或官方 test，未修改檔案。"
+}
