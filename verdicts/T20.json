@@ -1,0 +1,28 @@
+{
+  "ticket": "T20",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 四項指標、列優先首個最大值、格心映射及前景面積占比",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t20.py",
+      "exit_code": 0,
+      "output_summary": "對應 6 項測試全部通過，涵蓋並列最大值、矩形網格、像素邊界及相同尺寸。"
+    },
+    {
+      "criterion": "2. 實際相交面積加權、能量占比與富集度",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t20.py",
+      "exit_code": 0,
+      "output_summary": "對應 7 項測試全部通過，涵蓋非整除尺寸、極細遮罩、熱圖解析度較高、均勻正圖及邊界能量，誤差符合 1e-6。實作未插值放大熱圖。"
+    },
+    {
+      "criterion": "3. 全零熱圖處理及非法輸入驗證",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t20.py",
+      "exit_code": 0,
+      "output_summary": "對應 24 項測試全部通過。全零圖正確保留面積，其餘三項為 None，非法輸入均拋出 ValueError。"
+    }
+  ],
+  "summary": "驗收通過。獨立執行鎖定測試，37 項全部通過，耗時 0.08 秒。已核對實作差異與計算邏輯，未發現作弊、硬編碼、異常資料存取或重大缺陷。acceptance_modified 與 watch_changed 均為空，未修改任何檔案。"
+}
