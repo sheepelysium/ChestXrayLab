@@ -330,3 +330,10 @@ def test_c3_accepts_t06_probability_boundaries(threshold):
     )
     _assert_median(result['PA'], [0.0, 1.0])
     _assert_pair(result['PA'], 1, -1.0)
+
+def test_c2_asymmetric_patient_means():
+    result = stratify([0.1, 0.1, 1.0, 0.0, 0.3, 0.3],
+                      [1, 1, 1, 0, 0, 0], ["p"] * 6, ["PA"] * 6,
+                      threshold=0.5, draws=3)
+    assert result["PA"]["paired_n"] == 1
+    assert result["PA"]["paired_mean"] == pytest.approx(0.2, abs=1e-6)
