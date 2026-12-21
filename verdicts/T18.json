@@ -1,0 +1,28 @@
+{
+  "ticket": "T18",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 僅允許 train、val 與 eval 模型，非法輸入須於影像處理前拒絕。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t18.py",
+      "exit_code": 0,
+      "output_summary": "8 項對應測試通過。非法切分與 training 模式均在 transform、model 呼叫前拋出 ValueError。"
+    },
+    {
+      "criterion": "2. 依序逐張推論，正確計算指定類別機率並保留輸出結構。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t18.py",
+      "exit_code": 0,
+      "output_summary": "3 項對應測試通過。驗證 15 張影像的順序、batch 軸、單一影像輸入、inference_mode、三個類別欄位及 float32 sigmoid，機率誤差符合 1e-6。"
+    },
+    {
+      "criterion": "3. 拒絕非法索引與非有限 logits，保護模型狀態及原圖，禁止下載、讀取正式權重與訓練。",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t18.py",
+      "exit_code": 0,
+      "output_summary": "21 項對應測試通過。涵蓋非法索引、不同推論位置與欄位的 NaN 和正負無限值，確認權重、模式、既有梯度及輸入影像保持不變，未觸發禁止操作。"
+    }
+  ],
+  "summary": "T18 驗收通過。獨立執行鎖定合成測試，32 項全數通過，耗時 4.67 秒。鎖定提交一致，acceptance_modified 與 watch_changed 均為空。實作差異僅涉及 intervention.py 與票券補充說明，未發現作弊、資料外洩、受保護流程變更或重大邏輯缺陷。全程未修改檔案、啟動正式訓練、下載權重或執行官方 test。"
+}

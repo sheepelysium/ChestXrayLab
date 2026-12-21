@@ -1,0 +1,25 @@
+{
+  "ticket": "T18",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T18",
+  "lock_commit": "eb237f90b8b83b8e9b7f877875aca51befa1c200",
+  "spec_check": "pass",
+  "expected_tests": 32,
+  "executed": {
+    "tests": 32,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmpq5m5bsq8\\junit.xml acceptance/test_t18.py",
+  "exit_code": 0,
+  "output_tail": "................................                                         [100%]\n32 passed in 4.86s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-21T10:36:07+00:00"
+}

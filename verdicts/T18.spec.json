@@ -1,0 +1,160 @@
+{
+  "ticket": "T18",
+  "verdict": "pass",
+  "reasons": [],
+  "tests": [
+    "acceptance/test_t18.py"
+  ],
+  "fingerprint": "1b91185d2c0edb8d40921243a28d82cbe186513442422ccc7a6cb0cf8bd8e56c",
+  "verifier": "codex_review",
+  "checked_at": "2026-12-21T10:33:19+00:00",
+  "summary": "三條驗收標準都有對應測試，切分防護、逐張推論、機率計算及模型狀態保護均有具體斷言，未發現阻塞鎖定的問題。盲寫例子的原始 logit 與驗收要求的 sigmoid 機率相容，另有兩項非核心契約可補充。",
+  "issues": [
+    {
+      "type": "ambiguous",
+      "severity": "question",
+      "where": "tickets/T18.md:8、13；tickets/T17.md:14；acceptance/test_t18.py:101-120",
+      "detail": "T17 的成功輸出只有影像及變體，沒有來源切分資訊。現有介面只能驗證 split 參數，無法辨識來源與宣告切分不一致。盲寫提出的來源核對責任尚未明訂。",
+      "suggestion": "在 tickets/T18.md:8 補明「呼叫端負責核對影像來源與 split 一致，predict_variants 僅驗證傳入的 split 是否為 train 或 val。」若需要函式自行核對，須另行定義來源資訊。",
+      "evidence": "",
+      "id": "T18-SPLIT-PROVENANCE"
+    },
+    {
+      "type": "ambiguous",
+      "severity": "question",
+      "where": "tickets/T18.md:8、14-15；acceptance/test_t18.py:154-183、196-205",
+      "detail": "非有限 logits 已明訂整次呼叫拋錯，但 transform 或 model 本身在中途失敗時，是否容許部分結果仍未明訂。這會影響下游配對資料的完整性。",
+      "suggestion": "在 tickets/T18.md:14 補明「任一張 transform 或 model 呼叫失敗時，向上傳遞例外，不回傳部分配對結果。」確認後於 acceptance/test_t18.py:205 後增加中途失敗案例。",
+      "evidence": "",
+      "id": "T18-PARTIAL-FAILURE"
+    }
+  ],
+  "downgraded": 0,
+  "examples": [
+    {
+      "criterion": "1. 僅接受 train、val，拒絕 test、其他組別及 training 模式模型，於 transform 或模型呼叫前拋 ValueError。",
+      "input": "eval 模型，split 分別為 train、val，class_index=1，完整 15 張合成影像。",
+      "expected": "兩種切分均成功回傳指定欄的機率，模型各呼叫 15 次。",
+      "test": "acceptance/test_t18.py::test_c1_accept_allowed_splits_in_eval"
+    },
+    {
+      "criterion": "1. 僅接受 train、val，拒絕 test、其他組別及 training 模式模型，於 transform 或模型呼叫前拋 ValueError。",
+      "input": "eval 模型，split 分別為 test、excluded、validation、空字串；另以 training 模型搭配 train、val。",
+      "expected": "全部拋 ValueError，transform 與 model 呼叫次數均為 0，模型及影像維持原狀。",
+      "test": "acceptance/test_t18.py::test_c1_reject_before_transform_or_model"
+    },
+    {
+      "criterion": "2. 原圖與兩組各七張依序逐張 transform，加 batch 軸，以 torch.inference_mode 每張一次呼叫 model，只傳影像。對指定 logit 轉 float32 後 sigmoid。回傳與 images 同鍵同順序，以 Python float 取代每張圖。用合成像素與多欄模型驗證，誤差 1e-6。",
+      "input": "3×15 灰階原圖，中間列偶數位置為 8、奇數位置為 20 至 26，另有 median、linear 各七張。三欄 float16 模型，class_index 分別為 0、1、2。",
+      "expected": "依 original、median、linear 順序交替執行 15 次 transform 和 15 次模型推論，每次只傳形狀 (1,3,3,15) 的影像，保持 eval 及 inference_mode。原圖三欄 logit 分別為 0.25、-1.875、2.875，回傳各自 sigmoid 機率，所有結果為 Python float，絕對誤差不超過 1e-6，保留鍵與列表順序。",
+      "test": "acceptance/test_t18.py::test_c2_order_batch_inference_and_probabilities"
+    },
+    {
+      "criterion": "3. 拒絕負值、bool、非整數或越界索引及非有限 logits，拋 ValueError。不得更新模型權重、模式、既有梯度或改動原圖。不得下載、讀取正式權重或呼叫訓練。",
+      "input": "三欄模型，class_index 分別為 -1、-3、False、True、1.0、1.5、字串 1、None、3、9。",
+      "expected": "全部拋 ValueError，權重、模式、既有梯度及輸入影像不變。",
+      "test": "acceptance/test_t18.py::test_c3_invalid_class_index"
+    },
+    {
+      "criterion": "3. 拒絕負值、bool、非整數或越界索引及非有限 logits，拋 ValueError。不得更新模型權重、模式、既有梯度或改動原圖。不得下載、讀取正式權重或呼叫訓練。",
+      "input": "class_index=1，在第 1 張第 1 欄、第 6 張第 0 欄、第 15 張第 2 欄分別注入 NaN、正無限大或負無限大，欄位從 0 起算。",
+      "expected": "九種組合均拋 ValueError，包含非指定欄的異常，模型與影像維持原狀。",
+      "test": "acceptance/test_t18.py::test_c3_nonfinite_logits"
+    },
+    {
+      "criterion": "3. 拒絕負值、bool、非整數或越界索引及非有限 logits，拋 ValueError。不得更新模型權重、模式、既有梯度或改動原圖。不得下載、讀取正式權重或呼叫訓練。",
+      "input": "train、val 各使用 eval 模型，權重為 0.125，既有梯度為 -3.25，class_index=2，完整 15 張合成影像。",
+      "expected": "成功推論 15 次，權重仍為 0.125，梯度仍為 -3.25，全程維持 eval，全部影像逐像素不變，禁止的下載、權重載入與訓練操作均未觸發。",
+      "test": "acceptance/test_t18.py::test_c3_fixed_model_and_inputs"
+    }
+  ],
+  "blind": {
+    "examples": [
+      {
+        "situation": "CPU 合成灰階影像推論",
+        "input": "images 為 T17 成功輸出，包含灰階影像 [[0,64],[128,255]]；model 位於 CPU 且為 eval；transform 回傳形狀 (1,2,2) 的 CPU Tensor；model 回傳 logits [[-1.0,2.0]]；class_index=1，氣胸為第二欄。",
+        "expected": "以固定的 eval 模型進行推論，氣胸欄對應的原始 logit 為 2.0。函式最終回傳形式尚未定義。",
+        "basis": "「transform 接受灰階 numpy 二維陣列並回傳模型所在裝置的 CHW Tensor。model 已設 eval，回傳 B×C logits，class_index 為氣胸欄。」"
+      },
+      {
+        "situation": "氣胸位於第一欄",
+        "input": "CPU 合成影像 [[10,20],[30,40]]；model 為 eval，回傳 logits [[3.0,-2.0,1.0]]；class_index=0，氣胸為第一欄。",
+        "expected": "氣胸欄對應的原始 logit 為 3.0。",
+        "basis": "「model 已設 eval，回傳 B×C logits，class_index 為氣胸欄。」"
+      },
+      {
+        "situation": "氣胸位於最後一欄",
+        "input": "CPU 合成影像 [[10,20],[30,40]]；model 為 eval，回傳 logits [[3.0,-2.0,1.0]]；class_index=2，氣胸為第三欄。",
+        "expected": "氣胸欄對應的原始 logit 為 1.0。",
+        "basis": "「model 已設 eval，回傳 B×C logits，class_index 為氣胸欄。」"
+      },
+      {
+        "situation": "氣胸 logit 為負值",
+        "input": "CPU 合成影像 [[0,0],[0,0]]；model 為 eval，回傳 logits [[4.0,-0.01]]；class_index=1，氣胸為第二欄。",
+        "expected": "氣胸欄的原始 logit 為 -0.01，無法據此推定函式是否輸出分類結果。",
+        "basis": "「model 已設 eval，回傳 B×C logits，class_index 為氣胸欄。」"
+      },
+      {
+        "situation": "氣胸 logit 剛好為零",
+        "input": "CPU 合成影像 [[100,100],[100,100]]；model 為 eval，回傳 logits [[4.0,0.0]]；class_index=1，氣胸為第二欄。",
+        "expected": "氣胸欄的原始 logit 為 0.0，未指定零值的分類規則。",
+        "basis": "「model 已設 eval，回傳 B×C logits，class_index 為氣胸欄。」"
+      },
+      {
+        "situation": "氣胸 logit 為正值",
+        "input": "CPU 合成影像 [[255,255],[255,255]]；model 為 eval，回傳 logits [[4.0,0.01]]；class_index=1，氣胸為第二欄。",
+        "expected": "氣胸欄的原始 logit 為 0.01，無法據此推定函式是否輸出分類結果。",
+        "basis": "「model 已設 eval，回傳 B×C logits，class_index 為氣胸欄。」"
+      },
+      {
+        "situation": "多個干預影像使用固定模型",
+        "input": "T17 成功輸出包含兩張 CPU 合成影像 [[0,1],[2,3]] 與 [[3,2],[1,0]]；同一個 eval 模型的參數初值為 1.5，兩張影像對應的 logits 分別為 [0.1,0.8] 與 [0.2,-0.4]；class_index=1，氣胸為第二欄。",
+        "expected": "兩張影像使用相同固定模型，氣胸原始 logits 分別為 0.8 與 -0.4，推論完成後模型參數仍為 1.5，訓練次數為 0。",
+        "basis": "「固定模型干預推論」「切分外洩或模型更新會使配對失效。」「不訓練」"
+      },
+      {
+        "situation": "工程驗收的資料與執行範圍",
+        "input": "使用兩張 CPU 合成灰階影像 [[0,1],[2,3]]、[[4,5],[6,7]] 執行工程驗收。",
+        "expected": "正式資料讀取次數為 0，模型訓練次數為 0，官方 test 執行次數為 0，既有驗收修改數量為 0。",
+        "basis": "「工程驗收只用 CPU 合成資料，不讀正式資料、不訓練、不執行官方 test、不更動既有驗收。」"
+      },
+      {
+        "situation": "錯誤輸入涉及官方測試切分",
+        "input": "split=\"test\"，且該值代表官方 test；images 為 CPU 合成的 T17 成功輸出。",
+        "expected": "工程驗收不得執行官方 test。是否由 predict_variants 主動拒絕此輸入尚未定義。",
+        "basis": "「工程驗收只用 CPU 合成資料，不讀正式資料、不訓練、不執行官方 test、不更動既有驗收。」"
+      }
+    ],
+    "open_questions": [
+      "split 允許哪些具體值？例如 \"train\"、\"val\"、\"test\" 各自是否允許推論？未知切分應如何處理？",
+      "禁止執行官方 test 是工程驗收的限制，還是 predict_variants 本身也必須在推論前拒絕 split=\"test\"？",
+      "如何辨識及阻止切分外洩？若 images 的來源切分與 split 不一致，應拒絕整批還是排除不一致的影像？",
+      "T17 成功輸出包含哪些必要的影像變體及配對識別資訊？缺少變體、配對不完整或 images 為空時應如何處理？",
+      "predict_variants 應回傳原始 logits、經 sigmoid 或 softmax 轉換的機率、分類結果，還是干預前後的差值？輸出如何對應各影像變體？",
+      "若需要分類，判定門檻是多少？剛好等於門檻時屬於哪一類？",
+      "class_index 是否採零起算且限定在 0 到 C-1？例如 C=3 時，class_index=-1 或 3 應拒絕還是允許其他索引規則？",
+      "若 model 處於 train 模式，應拒絕推論、主動切換為 eval，還是由呼叫端自行負責？推論後是否需要恢復原模式？",
+      "固定模型是否也要求禁止梯度追蹤及所有模型內部狀態變動，包括非參數的緩衝區？",
+      "若某個變體的 transform 或模型推論失敗，應使整組配對失敗，還是保留其他成功變體的結果？"
+    ]
+  },
+  "risk": {
+    "level": "high",
+    "source": "ticket",
+    "reason": "切分外洩或模型更新會使配對失效。"
+  },
+  "model_verdict": "pass",
+  "usage": "CLI 用量覆蓋 3/3，已知 Token 303044",
+  "progress": {
+    "ids": [],
+    "new": [],
+    "repeated": [],
+    "resolved": [],
+    "reopened": [],
+    "first_lines": 224,
+    "lines": 224,
+    "ratio": 1.0,
+    "warnings": [],
+    "repairs": 0
+  }
+}
