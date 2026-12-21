@@ -346,3 +346,17 @@ def test_c2_direction_and_consistent_claims(effects, localization):
         assert len(tables) == 13
         assert all(line.endswith("|") for line in tables)
         assert sum(bool(re.fullmatch(r"[| :\-]+", line)) for line in tables) == 2
+
+def test_c2_each_table_disclosure(effects, localization):
+    localization.update(hit_rate=0., mean_energy=0., mean_enrichment=0.)
+    for split in ("train", "val"):
+        lines = [s.strip() for s in _report(effects, localization, split=split).splitlines() if s.strip()]
+        for key, width in [("method",6), ("hit_rate",5)]:
+            i, = [j for j,s in enumerate(lines) if s.startswith("|") and s.split("|")[1].strip()==key]
+            assert i > 0 and "預訓練看過全部 NIH 影像（含 val 與 test）" in lines[i-1]
+            cells = lines[i+1][1:-1].split("|")
+            assert len(cells) == width and all(re.fullmatch(r":?-+:?", c.strip()) for c in cells)
+            if key == "hit_rate":
+                assert [c.strip() for c in lines[i+2].split("|")[1:4]] == ["0.0000"] * 3
+    with pytest.raises(ValueError):
+        _report(effects, localization, split="validation")
