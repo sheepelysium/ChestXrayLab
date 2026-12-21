@@ -1,0 +1,28 @@
+{
+  "ticket": "T19",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 兩種遮蔽方法的四項效果、病人內平均及病人等權平均",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t19.py",
+      "exit_code": 0,
+      "output_summary": "9 項通過。手算結果與實作一致，涵蓋五個隨機對照平均、非相鄰病人影像及閾值邊界。"
+    },
+    {
+      "criterion": "2. 共同病人重抽、線性百分位區間及有效輪數",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t19.py",
+      "exit_code": 0,
+      "output_summary": "3 項通過。確認使用 T05 patient_samples，保留首次出現順序及重複抽樣，單病人預設 2000 輪與影像數不等案例均符合誤差要求。"
+    },
+    {
+      "criterion": "3. 非法輸入拒絕與完整配對保護",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t19.py",
+      "exit_code": 0,
+      "output_summary": "101 項通過。空資料、長度不符、非法病人、變體數量、機率、閾值及 draws 均依要求拋出 ValueError，未刪除配對或補零。"
+    }
+  ],
+  "summary": "T19 驗收通過。獨立執行鎖定合成測試，113 項全數通過，耗時 1.02 秒。鎖定版本與機械驗收紀錄一致，acceptance_modified 和 watch_changed 均為空。檢查實作差異及 T05 抽樣邏輯，未發現作弊、硬編碼、異常資料存取或重大邏輯缺陷。未修改檔案、啟動訓練、下載權重或執行官方 test。"
+}

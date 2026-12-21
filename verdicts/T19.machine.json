@@ -1,0 +1,25 @@
+{
+  "ticket": "T19",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T19",
+  "lock_commit": "0e8c0e21b3c5ab12b0592a2a9574b59d963c3d1d",
+  "spec_check": "pass",
+  "expected_tests": 113,
+  "executed": {
+    "tests": 113,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmpuklh5bat\\junit.xml acceptance/test_t19.py",
+  "exit_code": 0,
+  "output_tail": "........................................................................ [ 63%]\n.........................................                                [100%]\n113 passed in 1.06s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-21T10:44:12+00:00"
+}
