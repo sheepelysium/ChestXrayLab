@@ -360,3 +360,12 @@ def test_c2_each_table_disclosure(effects, localization):
                 assert [c.strip() for c in lines[i+2].split("|")[1:4]] == ["0.0000"] * 3
     with pytest.raises(ValueError):
         _report(effects, localization, split="validation")
+
+def test_c1_independent_counts(effects, localization):
+    for split in ("train", "val"):
+        for patients, images in [(1,1),(11,42),(12,42),(12,44),(23,69),(24,69),(23,70),(24,70)]:
+            report = _report(effects, localization, split=split, patients=patients, images=images)
+            body = _plain(report.replace("預訓練看過全部 NIH 影像（含 val 與 test）", ""))
+            _has_label_value(body, r'病人|患者|patients?', patients)
+            _has_label_value(body, r'影像|圖片|images?', images)
+            assert split in body.lower()
