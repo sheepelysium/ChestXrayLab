@@ -1,0 +1,28 @@
+{
+  "ticket": "T15",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 拍攝群保序、完整 T06 統計、固定閾值與影像中位數",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t15.py",
+      "exit_code": 0,
+      "output_summary": "全票 70 passed。test_c1_* 驗證交錯分群、固定閾值、未標數、有效輪、信賴區間、預設重抽 2000 次及空組中位數。"
+    },
+    {
+      "criterion": "2. 群內病人配對、狀態平均差與病人等權平均",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t15.py",
+      "exit_code": 0,
+      "output_summary": "全票 70 passed。test_c2_* 驗證不等影像數、跨群排除、同分、未標排除及無配對情境。不對稱分數案例確認 paired_mean 為 0.2，符合絕對誤差 1e-6。"
+    },
+    {
+      "criterion": "3. 缺群與空輸入語義、拍攝值與長度檢查、保留 T06 驗證",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t15.py",
+      "exit_code": 0,
+      "output_summary": "全票 70 passed。test_c3_* 驗證缺群、全空、全未標、非法拍攝值、欄位長度不一致，以及分數、識別碼、胸管標記、閾值與重抽次數的驗證。"
+    }
+  ],
+  "summary": "驗收通過。獨立執行鎖定版合成測試，70 項全部通過，耗時 1.07 秒。核對實作確認保序分群、呼叫真實 T06、排除未標配對及病人等權計算均符合規格。未發現硬編碼、測試環境偵測、異常資料存取或流程檔案修改。acceptance_modified 與 watch_changed 均為空。全程未修改檔案、啟動訓練、下載權重或執行官方 test。"
+}

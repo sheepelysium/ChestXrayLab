@@ -1,0 +1,25 @@
+{
+  "ticket": "T15",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T15",
+  "lock_commit": "7534347251f8b0433c0b866d7f30c18e431ca3bc",
+  "spec_check": "pass",
+  "expected_tests": 70,
+  "executed": {
+    "tests": 70,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmpvrj6u2is\\junit.xml acceptance/test_t15.py",
+  "exit_code": 0,
+  "output_tail": "......................................................................   [100%]\n70 passed in 1.16s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-21T10:10:59+00:00"
+}
