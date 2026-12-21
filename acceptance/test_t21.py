@@ -322,3 +322,27 @@ def test_c1_independent_snapshot(effects, localization):
             assert rows.count(header) == 1
             start = rows.index(header) + 2
             assert sorted(rows[start:start+len(expected)]) == sorted(expected)
+
+def test_c2_direction_and_consistent_claims(effects, localization):
+    from copy import deepcopy
+    cases = {
+        1: (0.12, 0.01, 0.3, "支持額外依賴"),
+        0: (0., -0.1, 0.1, "證據不足"),
+        -1: (-0.12, -0.3, -0.01, "反向差異"),
+    }
+    for a, b in [(1,1),(1,0),(0,1),(0,0),(-1,-1),(1,-1),(-1,1),(0,-1),(-1,0)]:
+        data = deepcopy(effects)
+        expected = []
+        for method, sign in [("median",a),("linear",b)]:
+            x,lo,hi,label = cases[sign]
+            data[method]["matched"].update(estimate=x,low=lo,high=hi)
+            expected.append(f"{method} matched：{label}")
+        report = _report(data, deepcopy(localization))
+        assert sorted(line.strip() for line in report.splitlines() if "matched：" in line) == sorted(expected)
+        assert report.count("填補方向不穩定") == int((a,b) in [(1,-1),(-1,1)])
+        assert "病例選擇與時間變化可能影響結果，缺乏外部驗證，不能推論泛化能力或偽陽性率。" in report
+        assert not re.search(r"(?:已證明|證實了|確立了).{0,15}因果|(?<!不)(?<!無)(?<!未)(?:可|能|可以|足以)推論.{0,12}(?:泛化能力|偽陽性率)", report)
+        tables = [line.strip() for line in report.splitlines() if line.strip().startswith("|")]
+        assert len(tables) == 13
+        assert all(line.endswith("|") for line in tables)
+        assert sum(bool(re.fullmatch(r"[| :\-]+", line)) for line in tables) == 2
