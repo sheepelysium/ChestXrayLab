@@ -48,6 +48,8 @@ Windows PowerShell 先設 `$env:PYTHONIOENCODING="utf-8"`。用 uv 管理 Python
 
 ## M6 單次評估
 
+**已完成，禁止重跑。** 下列為當次執行紀錄。查核請讀 [結案報告](../reports/M6_summary.md) 與任務 status。
+
 [確認清單](../reports/M6_candidates.md) 限 A、B、C 與獨立拍攝基線。[計畫](../reports/M6_plan.md) 記錄固定配對、稽核與限制。只允許正式機按當次長任務授權操作。PowerShell 指定 `$env:UV_PROJECT_ENVIRONMENT=".cache/venv311"` 及 UTF-8，使用 `uv run --locked python scripts/jobs.py` 接以下參數。不要直接呼叫 13_m6.py。
 
 1. 先查 `status m6_val`、`status m6_test` 和 .cache/m6 下的目錄。有輸出或中斷紀錄即停查，不移除檔案以重跑。確認工作區、來源、固定名單、模型及既有回歸後執行 `check m6_val`。check 只查主機、既有成果與前置測試，實際任務另查監控程序、CUDA、空間、雜湊與快取。

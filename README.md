@@ -2,7 +2,13 @@
 
 在 NIH ChestX-ray14 上比較 14 類多標籤影像分類的微調策略與預訓練來源，並驗證 AI-Flow 工程流程。**非醫療用途**，不可用於診斷或臨床決策。
 
-[M1 已交付](reports/M1_summary.md)。[M2 正式實驗](reports/M2_summary.md) 凍結 DINOv2 骨幹，只訓練線性分類頭。第 14 輪在 8,783 張驗證影像上取得最佳 macro AUROC **0.759394**。尚未評估官方 test。
+## [M6 最終結果](reports/M6_summary.md)
+
+官方 test 共 25,596 張、2,797 人。RAD-DINO LoRA 518（B）取得 **macro AUROC 0.83373**，95% 病人 bootstrap 區間為 0.82697–0.83934。相同 224 尺寸下，RAD-DINO（C）為 0.82538，DINOv2（A）為 0.80738。排除事前指定的 12 張後排名維持不變。
+
+**最需要留意的分群差距**出現在氣胸陽性影像。B 的有胸管召回率為 98.92%，無胸管為 75.64%，差 23.28 個百分點。這提示可能存在捷徑學習，無法單憑分群認定因果。**RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）**，結果不能當成獨立外部驗證。
+
+[M1 已交付](reports/M1_summary.md)。[M2 正式實驗](reports/M2_summary.md) 凍結 DINOv2 骨幹，只訓練線性分類頭。第 14 輪在 8,783 張驗證影像上取得最佳 macro AUROC **0.759394**。
 
 ## 架構
 
@@ -12,12 +18,12 @@
 
 - [逐類與 macro 指標](src/chestxraylab/evaluation.py) 以 average precision 表示 AUPRC，並列盛行率。val 與 test 的 AUPRC 不可直接比較。驗證集逐類選擇能達到 0.80 sensitivity 的最高觀察閾值，同分全納入，記下實際 sensitivity 和 specificity。呼叫端只傳入 val 選閾值。
 - [病人 bootstrap](src/chestxraylab/bootstrap.py) 固定種子 42，採 2,000 次有放回整群抽樣，保留同病人的所有影像。比較版本時先核對影像與欄位同序，再以同一組樣本計算差異的 95% 百分位區間。每類報有效輪數，如重抽某欄僅單一標籤，該欄與該輪 macro 無效。
-- [M6 輔助名單](reports/M6_manifest.md) 已事前定案，官方 25,596 張為主，另取同一次推論的 25,584 張作輔助分析。胸管分群只涵蓋氣胸陽性，以固定 val 閾值的 recall 和病人配對重抽的差異區間報告。這些是評估規則，尚無正式 test 成績。
-- [熱力圖計分](src/chestxraylab/localization.py) 接收已對齊完整原圖的各類熱力圖和 1024 × 1024 座標框。每張影像每類只計一次，最亮網格中心落入任一同類框即命中。左上邊界包含、右下邊界排除，完全越界仍保留分母。已通過合成驗收，尚未產生或分析正式熱力圖。
+- [M6 輔助名單](reports/M6_manifest.md) 已事前定案，官方 25,596 張為主，另取同一次推論的 25,584 張作輔助分析。胸管分群只涵蓋氣胸陽性，以固定 val 閾值的 recall 和病人配對重抽的差異區間報告。詳見[官方統計](reports/M6_original.md)與[清理後統計](reports/M6_clean.md)。
+- [熱力圖計分](src/chestxraylab/localization.py) 接收已對齊完整原圖的各類熱力圖和 1024 × 1024 座標框。每張影像每類只計一次，最亮網格中心落入任一同類框即命中。左上邊界包含、右下邊界排除，完全越界仍保留分母。B 在 880 張有框影像中命中 461／984 個影像與類別組合。
 
 ## 工程進度
 
-M6 已確認 [A、B、C 三個模型](reports/M6_candidates.md) 和獨立拍攝方式基線。[實驗計畫](reports/M6_plan.md) 固定比較方向，正式機依 [M6 任務說明](docs/AI-Flow.md#m6-單次評估) 先驗證封存的 val 結果。T06、T12、T13、T14 的分群統計、Grad-CAM、配對分析及權重還原均通過獨立 Review。詳見 [M6 工程紀錄](reports/M6_engineering.md)。
+M6 已完成 [A、B、C 三個模型](reports/M6_candidates.md) 和獨立拍攝方式基線。[實驗計畫](reports/M6_plan.md) 固定比較方向，正式機依 [M6 任務說明](docs/AI-Flow.md#m6-單次評估) 完成 val 核對，再對每個版本執行一次正式推論。T06、T12、T13、T14 的分群統計、Grad-CAM、配對分析及權重還原均通過獨立 Review。詳見 [M6 工程紀錄](reports/M6_engineering.md)。
 
 [T04](tickets/T04.md)、[T05](tickets/T05.md)、[T08](tickets/T08.md) 已驗收。M2 已結案，[T01](tickets/T01.md) 報告產生器已通過[獨立審查](verdicts/T01.json)。詳見[正式報告](reports/M2_summary.md)與[逐類分析、環境及限制](reports/M2_analysis.md)。[T02 加權 BCE](tickets/T02.md)、[T03 微調策略](tickets/T03.md)、[T07 共用訓練](tickets/T07.md) 已驗收。[M3 比較報告](reports/M3_summary.md) 沿用 M2 基準，另訓練一次加權線性分類頭。[M4 已結案](reports/M4_summary.md)。224 px 主實驗的 LoRA 驗證集 macro AUROC 為 0.83549，336 px 敏感度分析為 0.84594。高解析度組僅用於 val。另見 [Full 學習率對照](reports/M4_full_v2.md) 與[工程驗收](reports/里程碑成果-M4-core.md)。[M5 已結案](reports/M5_summary.md)。LoRA 的 val macro AUROC 在 DINOv2 224 px、RAD-DINO 224 px、RAD-DINO 518 px 分別為 0.83549、0.85695、0.86994。**RAD-DINO 預訓練看過全部 NIH 影像（含 val 與 test）**，DINOv2 的 NIH 重疊未知。詳見[預訓練清單](reports/M5_overlap.md)與[任務中斷及復原](reports/M5_incidents.md)。詳見[驗收紀錄](reports/AI-Flow.md)及 [AI-Flow 改善交接報告](reports/AI-Flow-handoff.md)。
 
@@ -44,7 +50,7 @@ uv run --locked python scripts/jobs.py status weighted_probe
 
 T07 改動共用訓練程式，舊 linear_probe 會顯示輸入變動，依 [M2 原版本與四份雜湊](reports/M3_baseline.md#基準追溯) 核實。保留原任務狀態與有效成果。
 
-只有準備首次訓練且沒有既有成果時才執行 `uv run --locked python scripts/jobs.py check linear_probe`，須通過主機與 CUDA 測試。授權、長任務及失敗處理見 [AI-Flow 操作](docs/AI-Flow.md)。確認每個版本的 test 資格後，僅在 M6 評估一次。
+只有準備首次訓練且沒有既有成果時才執行 `uv run --locked python scripts/jobs.py check linear_probe`，須通過主機與 CUDA 測試。授權、長任務及失敗處理見 [AI-Flow 操作](docs/AI-Flow.md)。M6 已完成正式評估，不得重跑。
 
 ## 在另一台機器重建資料
 
