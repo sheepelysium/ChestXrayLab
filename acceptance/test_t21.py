@@ -254,3 +254,43 @@ def test_c3_memory_only(effects, localization, monkeypatch):
     assert isinstance(result, str)
     assert 'RAD-DINO' in result
     assert re.search(_number(2.3456), result)
+
+def test_c1_bound_columns(effects, localization):
+    for i, row in enumerate(r for m in effects.values() for r in m.values()):
+        row["valid"] = 1500 + i
+    for missing in ((), ("hit_rate",), ("mean_energy",), ("mean_enrichment",),
+                    ("hit_rate", "mean_energy", "mean_enrichment")):
+        loc = dict(localization)
+        for key in missing:
+            loc[key] = None
+        if len(missing) == 3:
+            loc.update(valid=0, zero_maps=43)
+        lines = _report(effects, loc).splitlines()
+        rows = [[v.strip() for v in line.strip()[1:-1].split("|")]
+                for line in lines if line.strip().startswith("|") and line.strip().endswith("|")]
+        for header, expected in [
+            (["method","metric","estimate","low","high","valid"],
+             [[m,k,*[format(r[f], ".4f") for f in ("estimate","low","high")],str(r["valid"])]
+              for m in ("median","linear") for k,r in effects[m].items()]),
+            (list(loc), [["無法估計" if x is None else str(x) if type(x) is int else format(x,".4f")
+                          for x in loc.values()]])
+        ]:
+            assert rows.count(header) == 1
+            start = rows.index(header) + 2
+            assert sorted(rows[start:start+len(expected)]) == sorted(expected)
+
+
+def test_c2_matched_evidence_and_limits(effects, localization):
+    for x, lo, hi, label in [
+        (0.12,0.01,0.3,"支持額外依賴"), (0.1,0,0.3,"證據不足"),
+        (-0.1,-0.2,0,"證據不足"), (-0.1,-0.3,-0.01,"反向差異"),
+        (0,-0.1,0.1,"證據不足")]:
+        for method, other in [("median","linear"),("linear","median")]:
+            effects[method]["matched"].update(estimate=x,low=lo,high=hi)
+            effects[other]["matched"].update(estimate=-0.2,low=-0.3,high=-0.1)
+            report = _report(effects, localization)
+            lines = report.splitlines()
+            assert f"{method} matched：{label}" in lines
+            assert f"{other} matched：反向差異" in lines
+            assert ("填補方向不穩定" in report) == (x > 0)
+            assert "病例選擇與時間變化可能影響結果，缺乏外部驗證，不能推論泛化能力或偽陽性率。" in report
