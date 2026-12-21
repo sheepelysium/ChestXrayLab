@@ -1,0 +1,25 @@
+{
+  "ticket": "T21",
+  "verdict": "pass",
+  "reasons": [],
+  "lock_tag": "accept/T21",
+  "lock_commit": "06ad158645d637c1944adad20dd4606807a585cf",
+  "spec_check": "pass",
+  "expected_tests": 53,
+  "executed": {
+    "tests": 53,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "acceptance_modified": [],
+  "acceptance_added_since_lock": [],
+  "acceptance_other_tickets_changed": [],
+  "watch_changed": [],
+  "hidden": null,
+  "command": "-m pytest -c acceptance/pytest.ini --rootdir . --confcutdir acceptance -p no:cacheprovider --junitxml=C:\\Users\\user\\AppData\\Local\\Temp\\tmp1p1bkvhd\\junit.xml acceptance/test_t21.py",
+  "exit_code": 0,
+  "output_tail": ".....................................................                    [100%]\n53 passed in 3.80s\n",
+  "implementer": "codex",
+  "checked_at": "2026-12-21T11:23:47+00:00"
+}

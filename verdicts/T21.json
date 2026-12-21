@@ -1,0 +1,28 @@
+{
+  "ticket": "T21",
+  "verdict": "pass",
+  "criteria": [
+    {
+      "criterion": "1. 繁體中文 Markdown、兩張表格、完整欄位與數值格式",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t21.py",
+      "exit_code": 0,
+      "output_summary": "53 項全數通過。test_c1_bound_columns、test_c1_independent_snapshot 等確認八列效果、定位欄位、四位小數、缺值、零有效數及額外欄位排除。"
+    },
+    {
+      "criterion": "2. 差值方向、區間判讀、方向穩定性與研究限制",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t21.py",
+      "exit_code": 0,
+      "output_summary": "53 項全數通過。test_c2_matched_evidence_and_limits、test_c2_direction_and_consistent_claims、test_c2_each_table_disclosure 等確認含零邊界、嚴格異號、逐表警語及研究限制。"
+    },
+    {
+      "criterion": "3. 切分與正整數驗證、輸入不變及純記憶體格式化",
+      "status": "pass",
+      "command": ".cache/venv311/Scripts/python.exe -m pytest -p no:cacheprovider -c acceptance/pytest.ini --rootdir . --confcutdir acceptance acceptance/test_t21.py",
+      "exit_code": 0,
+      "output_summary": "53 項全數通過。test_c3_invalid_split、test_c3_positive_python_integers、test_c3_memory_only 及獨立快照測試確認非法輸入拒絕、計數邊界、輸入不變且無模型或檔案存取。"
+    }
+  ],
+  "summary": "驗收通過。獨立執行鎖定合成測試，53 項全數通過，耗時 3.69 秒。鎖定提交一致，acceptance_modified 與 watch_changed 均為空。實作依輸入逐欄格式化，以未捨入數值判讀，未發現作弊、資料外洩或流程檔案異動。提醒：正式來源、影像一致性及 Val 樣本上限依票券由呼叫端核對。本次未使用正式資料、啟動訓練或執行官方 test。"
+}
