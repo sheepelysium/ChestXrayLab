@@ -1,0 +1,216 @@
+{
+  "ticket": "T16",
+  "verdict": "fail",
+  "reasons": [
+    "1 個必須先處理的規格問題",
+    "2 筆例子沒有對應的測試"
+  ],
+  "tests": [
+    "acceptance/test_t16.py"
+  ],
+  "fingerprint": "fb099e703b1f73940d6c9342a14152b49da7005fc92debc433e3405024c62c9a",
+  "verifier": "codex_review",
+  "checked_at": "2026-12-21T10:15:11+00:00",
+  "summary": "三條驗收標準與 512×512 遮罩目標一致，座標、像素及記憶體獨立性也有實質驗證。主要阻塞是缺少 reviewed 必填且限關鍵字的測試，若實作預設為 True，未提供複核狀態的遮罩仍可能通過。原意應要求呼叫端明確提供複核狀態。",
+  "issues": [
+    {
+      "type": "test_vs_criterion",
+      "severity": "blocker",
+      "where": "tickets/T16.md:8,13；acceptance/test_t16.py:28-33,65-69，acceptance/test_t16.py::test_c1_accept_reviewed_matching_keys、acceptance/test_t16.py::test_c1_require_python_true",
+      "detail": "所有呼叫都明確傳入 reviewed，沒有驗證省略參數會失敗。若正式介面改為 reviewed=True 預設值，現有全部斷言仍可通過，呼叫端漏傳複核狀態就能放行遮罩，破壞事前複核防護。",
+      "suggestion": "在 acceptance/test_t16.py:69 後新增測試，以相同有效鍵、train 及合法 _pattern() 呼叫 checked_mask，省略 reviewed，斷言拋 TypeError。保留明確傳入 True 的成功對照。",
+      "evidence": "tickets/T16.md:8 明訂 checked_mask(image_id, split, mask_id, mask, *, reviewed)，且第 13 行要求拒絕未複核遮罩。",
+      "id": "T16-REVIEWED-REQUIRED"
+    },
+    {
+      "type": "test_vs_criterion",
+      "severity": "warning",
+      "where": "tickets/T16.md:8；acceptance/test_t16.py:28-33,65-69，acceptance/test_t16.py::test_c1_require_python_true",
+      "detail": "盲寫例子要求拒絕第五個位置參數。現有測試一律使用關鍵字，即使正式介面移除星號、允許位置傳入 True，也無法發現。此差異影響介面契約，但仍可維持複核值驗證。",
+      "suggestion": "在 acceptance/test_t16.py:69 後增加合法遮罩搭配第五個位置參數 True 的呼叫，斷言拋 TypeError，避免全零遮罩本身的驗證干擾判斷。",
+      "evidence": "tickets/T16.md:8 的 reviewed 位於 * 之後。",
+      "id": "T16-REVIEWED-KEYWORD"
+    }
+  ],
+  "downgraded": 0,
+  "examples": [
+    {
+      "criterion": "1. 只接受 train 或 val，兩鍵皆為相同非空白字串，reviewed 必須為 Python True。拒絕 test、未複核及錯配，均拋 ValueError。",
+      "input": "兩鍵均為 synthetic_001.png，split 分別為 train、val，reviewed=True，使用合法 512×512 布林遮罩。",
+      "expected": "兩組均成功，回傳與原遮罩逐像素相同的布林陣列。",
+      "test": "acceptance/test_t16.py::test_c1_accept_reviewed_matching_keys"
+    },
+    {
+      "criterion": "1. 只接受 train 或 val，兩鍵皆為相同非空白字串，reviewed 必須為 Python True。拒絕 test、未複核及錯配，均拋 ValueError。",
+      "input": "合法遮罩、相同影像鍵及 reviewed=True，split 分別為 test、excluded、unknown、空字串及 None。",
+      "expected": "均拋 ValueError。",
+      "test": "acceptance/test_t16.py::test_c1_reject_other_splits"
+    },
+    {
+      "criterion": "1. 只接受 train 或 val，兩鍵皆為相同非空白字串，reviewed 必須為 Python True。拒絕 test、未複核及錯配，均拋 ValueError。",
+      "input": "train、reviewed=True，兩鍵分別為不同檔名、僅尾端空白不同、相同空字串、相同純空白或非字串。",
+      "expected": "均拋 ValueError。",
+      "test": "acceptance/test_t16.py::test_c1_reject_invalid_keys"
+    },
+    {
+      "criterion": "1. 只接受 train 或 val，兩鍵皆為相同非空白字串，reviewed 必須為 Python True。拒絕 test、未複核及錯配，均拋 ValueError。",
+      "input": "val、相同有效影像鍵及合法遮罩，reviewed 分別為 False、None、0、1、字串 True、np.bool_(True)。",
+      "expected": "均拋 ValueError。",
+      "test": "acceptance/test_t16.py::test_c1_require_python_true"
+    },
+    {
+      "criterion": "1. 只接受 train 或 val，兩鍵皆為相同非空白字串，reviewed 必須為 Python True。拒絕 test、未複核及錯配，均拋 ValueError。",
+      "input": "train、相同有效影像鍵及合法遮罩，省略 reviewed。",
+      "expected": "依目標函式簽名拋 TypeError，現有測試未檢查。",
+      "test": ""
+    },
+    {
+      "criterion": "1. 只接受 train 或 val，兩鍵皆為相同非空白字串，reviewed 必須為 Python True。拒絕 test、未複核及錯配，均拋 ValueError。",
+      "input": "train、相同有效影像鍵及合法遮罩，將 True 作為第五個位置參數。",
+      "expected": "依目標函式簽名拋 TypeError，現有測試未檢查。",
+      "test": ""
+    },
+    {
+      "criterion": "2. 只接受 512×512 numpy bool 或整數二元陣列，前景與背景必須同時存在。拒絕浮點、非二元、空白、全滿、尺寸錯誤或多通道遮罩，拋 ValueError。",
+      "input": "512×512 不對稱二元遮罩，分別使用 bool、uint8／16／32／64、int8／16／32／64。",
+      "expected": "全部接受，回傳相同像素的布林陣列。",
+      "test": "acceptance/test_t16.py::test_c2_accept_binary_arrays"
+    },
+    {
+      "criterion": "2. 只接受 512×512 numpy bool 或整數二元陣列，前景與背景必須同時存在。拒絕浮點、非二元、空白、全滿、尺寸錯誤或多通道遮罩，拋 ValueError。",
+      "input": "512×512 布林遮罩，只有 [511,0] 一個前景像素，或只有該位置一個背景像素。",
+      "expected": "兩例均接受，逐像素保留。",
+      "test": "acceptance/test_t16.py::test_c2_accept_single_minority_pixel"
+    },
+    {
+      "criterion": "2. 只接受 512×512 numpy bool 或整數二元陣列，前景與背景必須同時存在。拒絕浮點、非二元、空白、全滿、尺寸錯誤或多通道遮罩，拋 ValueError。",
+      "input": "像素均為 0 或 1，dtype 分別為 float32、float64、complex64、object。",
+      "expected": "均拋 ValueError。",
+      "test": "acceptance/test_t16.py::test_c2_reject_non_integer_dtypes"
+    },
+    {
+      "criterion": "2. 只接受 512×512 numpy bool 或整數二元陣列，前景與背景必須同時存在。拒絕浮點、非二元、空白、全滿、尺寸錯誤或多通道遮罩，拋 ValueError。",
+      "input": "將合法 512×512 布林遮罩轉成 Python 巢狀列表。",
+      "expected": "拋 ValueError。",
+      "test": "acceptance/test_t16.py::test_c2_reject_non_numpy_mask"
+    },
+    {
+      "criterion": "2. 只接受 512×512 numpy bool 或整數二元陣列，前景與背景必須同時存在。拒絕浮點、非二元、空白、全滿、尺寸錯誤或多通道遮罩，拋 ValueError。",
+      "input": "合法整數遮罩的 [511,511] 分別改為 -1、2、255、256。",
+      "expected": "均拋 ValueError，來源 dtype 與像素不變。",
+      "test": "acceptance/test_t16.py::test_c2_reject_non_binary_pixels"
+    },
+    {
+      "criterion": "2. 只接受 512×512 numpy bool 或整數二元陣列，前景與背景必須同時存在。拒絕浮點、非二元、空白、全滿、尺寸錯誤或多通道遮罩，拋 ValueError。",
+      "input": "512×512 bool 或 uint8 遮罩，全零或全一。",
+      "expected": "均拋 ValueError。",
+      "test": "acceptance/test_t16.py::test_c2_reject_uniform_masks"
+    },
+    {
+      "criterion": "2. 只接受 512×512 numpy bool 或整數二元陣列，前景與背景必須同時存在。拒絕浮點、非二元、空白、全滿、尺寸錯誤或多通道遮罩，拋 ValueError。",
+      "input": "含一個前景像素，形狀分別為 511×512、513×512、512×511、512×513、256×1024、展平 262144、前置或後置單通道及三通道。",
+      "expected": "均拋 ValueError。",
+      "test": "acceptance/test_t16.py::test_c2_reject_wrong_shape_and_channels"
+    },
+    {
+      "criterion": "3. 回傳獨立 numpy bool 陣列。以不對稱路徑及邊界像素驗證無轉置、裁切、膨脹或來源共用，禁止改寫輸入。",
+      "input": "val、已複核，使用含不對稱折線及四邊像素的 512×512 bool、uint8、int16 遮罩。回傳後修改來源 [0,73] 和 [42,401]。",
+      "expected": "輸入在呼叫前後保持原樣，回傳 512×512 NumPy bool 陣列，逐像素符合獨立預期，不共用記憶體，修改來源後結果仍不變。",
+      "test": "acceptance/test_t16.py::test_c3_preserve_coordinates_and_independent_storage"
+    }
+  ],
+  "blind": {
+    "examples": [
+      {
+        "situation": "影像鍵一致，使用原生尺寸的合成遮罩",
+        "input": "image_id='img001', split='train', mask_id='img001', mask=512×512 的 CPU 合成遮罩，中央 10×10 區域為 1，其餘為 0，reviewed=True",
+        "expected": "符合原生遮罩尺寸要求。僅在記憶體中驗證，不讀取正式資料確認標註真實性或實際切分。",
+        "basis": "「原生 512×512 快取座標遮罩」及「只做記憶體驗證，標註真實性和實際切分由資料入口負責。」"
+      },
+      {
+        "situation": "遮罩高度比指定尺寸少 1",
+        "input": "image_id='img001', split='train', mask_id='img001', mask=511×512 的 CPU 合成遮罩，中央 10×10 區域為 1，其餘為 0，reviewed=True",
+        "expected": "不符合原生 512×512 遮罩尺寸要求。",
+        "basis": "「原生 512×512 快取座標遮罩。」"
+      },
+      {
+        "situation": "遮罩高度比指定尺寸多 1",
+        "input": "image_id='img001', split='train', mask_id='img001', mask=513×512 的 CPU 合成遮罩，中央 10×10 區域為 1，其餘為 0，reviewed=True",
+        "expected": "不符合原生 512×512 遮罩尺寸要求。",
+        "basis": "「原生 512×512 快取座標遮罩。」"
+      },
+      {
+        "situation": "遮罩寬度比指定尺寸少 1",
+        "input": "image_id='img001', split='train', mask_id='img001', mask=512×511 的 CPU 合成遮罩，中央 10×10 區域為 1，其餘為 0，reviewed=True",
+        "expected": "不符合原生 512×512 遮罩尺寸要求。",
+        "basis": "「原生 512×512 快取座標遮罩。」"
+      },
+      {
+        "situation": "遮罩寬度比指定尺寸多 1",
+        "input": "image_id='img001', split='train', mask_id='img001', mask=512×513 的 CPU 合成遮罩，中央 10×10 區域為 1，其餘為 0，reviewed=True",
+        "expected": "不符合原生 512×512 遮罩尺寸要求。",
+        "basis": "「原生 512×512 快取座標遮罩。」"
+      },
+      {
+        "situation": "影像鍵與標註影像鍵不同",
+        "input": "image_id='img001', split='train', mask_id='img002', mask=512×512 的 CPU 合成遮罩，中央 10×10 區域為 1，其餘為 0，reviewed=True",
+        "expected": "兩個輸入鍵不一致，無法由這組鍵確認影像與標註對齊。不得讀取正式資料查證。",
+        "basis": "「影像鍵、組別、標註影像鍵」及「只做記憶體驗證，標註真實性和實際切分由資料入口負責。」"
+      },
+      {
+        "situation": "呼叫端提供未審核狀態",
+        "input": "image_id='img001', split='train', mask_id='img001', mask=512×512 的 CPU 合成遮罩，中央 10×10 區域為 1，其餘為 0，reviewed=False",
+        "expected": "僅進行記憶體驗證，不自行查證標註真實性。未審核狀態是否通過尚未定義。",
+        "basis": "「checked_mask(image_id, split, mask_id, mask, *, reviewed)」及「只做記憶體驗證，標註真實性和實際切分由資料入口負責。」"
+      },
+      {
+        "situation": "省略必填的 reviewed 參數",
+        "input": "checked_mask('img001', 'train', 'img001', 512×512 的 CPU 合成全零遮罩)",
+        "expected": "呼叫失敗，缺少必要的關鍵字參數 reviewed。",
+        "basis": "「checked_mask(image_id, split, mask_id, mask, *, reviewed)」中 reviewed 沒有預設值。"
+      },
+      {
+        "situation": "將 reviewed 當作位置參數傳入",
+        "input": "checked_mask('img001', 'train', 'img001', 512×512 的 CPU 合成全零遮罩, True)",
+        "expected": "呼叫失敗，reviewed 必須以關鍵字參數傳入。",
+        "basis": "「checked_mask(image_id, split, mask_id, mask, *, reviewed)」中 reviewed 位於 * 之後。"
+      }
+    ],
+    "open_questions": [
+      "驗證成功時應回傳什麼？驗證失敗時應拋出例外、回傳失敗狀態，還是採取其他處理？",
+      "image_id 與 mask_id 是否必須完全相同？空白鍵、大小寫差異或前後空白如何處理？",
+      "split 允許哪些組別？是否限制特定組別使用遮罩？禁止執行官方 test 是否也代表必須拒絕 split='test' 的合成輸入？",
+      "reviewed=True 和 reviewed=False 各自應如何影響驗證結果？",
+      "遮罩是否必須恰為二維 512×512？是否接受 1×512×512 或 512×512×1 的單通道遮罩？",
+      "尺寸不符時是否必須直接拒絕？是否允許任何尺寸或座標轉換？",
+      "遮罩允許哪些像素值？是否限定二值 0 和 1，或也接受 0 和 255、連續機率值？",
+      "全零遮罩、全一遮罩是否允許？是否有前景面積、比例或其他品質門檻？若有，各門檻是否包含界線值？",
+      "對於尺寸正確但曾經翻轉、裁切或縮放的遮罩，記憶體驗證是否需要辨識並拒絕，還是由資料入口保證座標對齊？"
+    ]
+  },
+  "risk": {
+    "level": "high",
+    "source": "ticket",
+    "reason": "錯誤影像對齊或遮罩可能造成錯誤歸因。"
+  },
+  "model_verdict": "fail",
+  "usage": "CLI 用量覆蓋 3/3，已知 Token 252475",
+  "progress": {
+    "ids": [
+      "T16-REVIEWED-REQUIRED",
+      "coverage-0875992f0bd0"
+    ],
+    "new": [
+      "T16-REVIEWED-REQUIRED",
+      "coverage-0875992f0bd0"
+    ],
+    "repeated": [],
+    "resolved": [],
+    "reopened": [],
+    "first_lines": 173,
+    "lines": 173,
+    "ratio": 1.0,
+    "warnings": [],
+    "repairs": 0
+  }
+}

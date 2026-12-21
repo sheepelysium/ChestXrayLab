@@ -171,3 +171,9 @@ def test_c3_preserve_coordinates_and_independent_storage(dtype):
     mask[0, 73] = 0
     mask[42, 401] = 1
     _assert_result(result, expected)
+
+def test_c1_explicit_review_required():
+    mask = _pattern()
+    with pytest.raises(TypeError):
+        checked_mask(IMAGE_ID, "train", IMAGE_ID, mask)
+    assert np.array_equal(checked_mask(IMAGE_ID, "train", IMAGE_ID, mask, reviewed=True), mask)
